@@ -1,0 +1,9 @@
+{"action": "coc", "cell": "Limit000_Cell"}
+{"action": "wait_cell_loaded", "timeout_seconds": 300}
+{"action": "coc", "cell": "Limit100_Cell"}
+{"action": "wait_cell_loaded", "timeout_seconds": 120}
+{"action": "coc", "cell": "Limit170_Cell"}
+{"action": "wait_cell_loaded", "timeout_seconds": 120}
+{"action": "console", "command": "save limit1"}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "quit"}

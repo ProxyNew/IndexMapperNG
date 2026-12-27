@@ -1,0 +1,1 @@
+With this file Index Mapper NG gives every plugin an index of its own again. Load your save, save it, then remove Index Mapper NG and this file.

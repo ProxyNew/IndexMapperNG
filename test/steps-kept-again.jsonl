@@ -1,0 +1,12 @@
+{"action": "load", "name": "keep1", "timeout_seconds": 200}
+{"action": "wait_seconds", "seconds": 4}
+{"action": "coc", "cell": "Keep00_Cell"}
+{"action": "wait_cell_loaded", "timeout_seconds": 120}
+{"action": "wait_seconds", "seconds": 4}
+{"action": "coc", "cell": "Keep07_Cell"}
+{"action": "wait_cell_loaded", "timeout_seconds": 120}
+{"action": "wait_seconds", "seconds": 4}
+{"action": "coc", "cell": "Keep18_Cell"}
+{"action": "wait_cell_loaded", "timeout_seconds": 120}
+{"action": "wait_seconds", "seconds": 4}
+{"action": "quit"}

@@ -1,0 +1,9 @@
+{"action": "coc", "cell": "WhiterunBanneredMare"}
+{"action": "wait_cell_loaded", "timeout_seconds": 300}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "console", "command": "save real1"}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "load", "name": "real1", "timeout_seconds": 120}
+{"action": "wait_seconds", "seconds": 3}
+{"action": "quit"}

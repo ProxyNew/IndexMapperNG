@@ -1,0 +1,17 @@
+{"action": "coc", "cell": "Limit000_Cell"}
+{"action": "wait_cell_loaded", "timeout_seconds": 300}
+{"action": "coc", "cell": "Limit310_Cell"}
+{"action": "wait_cell_loaded", "timeout_seconds": 120}
+{"action": "coc", "cell": "Riverwood"}
+{"action": "wait_cell_loaded", "timeout_seconds": 120}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "coc", "cell": "Rorikstead"}
+{"action": "wait_cell_loaded", "timeout_seconds": 120}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "console", "command": "save outside1"}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "load", "name": "outside1", "timeout_seconds": 120}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "quit"}

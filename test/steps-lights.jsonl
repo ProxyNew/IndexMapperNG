@@ -1,0 +1,7 @@
+{"action": "coc", "cell": "Light0000_Cell"}
+{"action": "wait_cell_loaded", "timeout_seconds": 400}
+{"action": "coc", "cell": "Light4000_Cell"}
+{"action": "wait_cell_loaded", "timeout_seconds": 120}
+{"action": "console", "command": "save light1"}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "quit"}

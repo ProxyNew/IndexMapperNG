@@ -1,0 +1,15 @@
+{"action": "coc", "cell": "Keep00_Cell"}
+{"action": "wait_cell_loaded", "timeout_seconds": 120}
+{"action": "wait_seconds", "seconds": 4}
+{"action": "coc", "cell": "Keep07_Cell"}
+{"action": "wait_cell_loaded", "timeout_seconds": 120}
+{"action": "wait_seconds", "seconds": 4}
+{"action": "coc", "cell": "Keep18_Cell"}
+{"action": "wait_cell_loaded", "timeout_seconds": 120}
+{"action": "wait_seconds", "seconds": 4}
+{"action": "coc", "cell": "WhiterunBanneredMare"}
+{"action": "wait_cell_loaded", "timeout_seconds": 120}
+{"action": "wait_seconds", "seconds": 4}
+{"action": "console", "command": "save keep1"}
+{"action": "wait_seconds", "seconds": 4}
+{"action": "quit"}

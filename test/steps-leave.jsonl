@@ -1,0 +1,5 @@
+{"action": "load", "name": "keep1", "timeout_seconds": 200}
+{"action": "wait_seconds", "seconds": 4}
+{"action": "console", "command": "save keep2"}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "quit"}

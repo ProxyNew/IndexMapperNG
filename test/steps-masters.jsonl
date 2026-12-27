@@ -1,0 +1,16 @@
+{"action": "load", "name": "limit1", "timeout_seconds": 200}
+{"action": "wait_seconds", "seconds": 4}
+{"action": "coc", "cell": "Limit250_Cell"}
+{"action": "wait_cell_loaded", "timeout_seconds": 120}
+{"action": "wait_seconds", "seconds": 4}
+{"action": "coc", "cell": "Limit000_Cell"}
+{"action": "wait_cell_loaded", "timeout_seconds": 120}
+{"action": "wait_seconds", "seconds": 4}
+{"action": "console", "command": "pcb"}
+{"action": "wait_seconds", "seconds": 3}
+{"action": "coc", "cell": "Limit250_Cell"}
+{"action": "wait_cell_loaded", "timeout_seconds": 120}
+{"action": "wait_seconds", "seconds": 4}
+{"action": "load", "name": "limit1", "timeout_seconds": 200}
+{"action": "wait_seconds", "seconds": 4}
+{"action": "quit"}

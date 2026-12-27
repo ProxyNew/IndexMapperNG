@@ -1,0 +1,5 @@
+{"action": "coc", "cell": "WhiterunBanneredMare"}
+{"action": "wait_cell_loaded", "timeout_seconds": 300}
+{"action": "console", "command": "tgm"}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "quit"}

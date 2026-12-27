@@ -1,0 +1,185 @@
+{"action": "console", "command": "cow Tamriel 5 -3"}
+{"action": "wait_cell_loaded", "timeout_seconds": 300}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "console", "command": "cow Tamriel 6 -3"}
+{"action": "wait_cell_loaded", "timeout_seconds": 300}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "console", "command": "cow Tamriel 7 -3"}
+{"action": "wait_cell_loaded", "timeout_seconds": 300}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "console", "command": "cow Tamriel 8 -3"}
+{"action": "wait_cell_loaded", "timeout_seconds": 300}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "console", "command": "cow Tamriel 5 -12"}
+{"action": "wait_cell_loaded", "timeout_seconds": 300}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "console", "command": "cow Tamriel 6 -12"}
+{"action": "wait_cell_loaded", "timeout_seconds": 300}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "console", "command": "cow Tamriel 7 -12"}
+{"action": "wait_cell_loaded", "timeout_seconds": 300}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "console", "command": "cow Tamriel 8 -12"}
+{"action": "wait_cell_loaded", "timeout_seconds": 300}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "console", "command": "cow Tamriel -9 -17"}
+{"action": "wait_cell_loaded", "timeout_seconds": 300}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "console", "command": "cow Tamriel -8 -17"}
+{"action": "wait_cell_loaded", "timeout_seconds": 300}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "console", "command": "cow Tamriel -7 -17"}
+{"action": "wait_cell_loaded", "timeout_seconds": 300}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "console", "command": "cow Tamriel -6 -17"}
+{"action": "wait_cell_loaded", "timeout_seconds": 300}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "console", "command": "cow Tamriel -23 -9"}
+{"action": "wait_cell_loaded", "timeout_seconds": 300}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "console", "command": "cow Tamriel -22 -9"}
+{"action": "wait_cell_loaded", "timeout_seconds": 300}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "console", "command": "cow Tamriel -21 -9"}
+{"action": "wait_cell_loaded", "timeout_seconds": 300}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "console", "command": "cow Tamriel -20 -9"}
+{"action": "wait_cell_loaded", "timeout_seconds": 300}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "console", "command": "cow Tamriel -42 2"}
+{"action": "wait_cell_loaded", "timeout_seconds": 300}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "console", "command": "cow Tamriel -41 2"}
+{"action": "wait_cell_loaded", "timeout_seconds": 300}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "console", "command": "cow Tamriel -40 2"}
+{"action": "wait_cell_loaded", "timeout_seconds": 300}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "console", "command": "cow Tamriel -39 2"}
+{"action": "wait_cell_loaded", "timeout_seconds": 300}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "console", "command": "save travel4"}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "load", "name": "travel4", "timeout_seconds": 300}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "console", "command": "cow Tamriel -37 14"}
+{"action": "wait_cell_loaded", "timeout_seconds": 300}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "console", "command": "cow Tamriel -36 14"}
+{"action": "wait_cell_loaded", "timeout_seconds": 300}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "console", "command": "cow Tamriel -35 14"}
+{"action": "wait_cell_loaded", "timeout_seconds": 300}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "console", "command": "cow Tamriel -34 14"}
+{"action": "wait_cell_loaded", "timeout_seconds": 300}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "console", "command": "cow Tamriel 3 23"}
+{"action": "wait_cell_loaded", "timeout_seconds": 300}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "console", "command": "cow Tamriel 4 23"}
+{"action": "wait_cell_loaded", "timeout_seconds": 300}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "console", "command": "cow Tamriel 5 23"}
+{"action": "wait_cell_loaded", "timeout_seconds": 300}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "console", "command": "cow Tamriel 6 23"}
+{"action": "wait_cell_loaded", "timeout_seconds": 300}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "console", "command": "cow Tamriel 20 18"}
+{"action": "wait_cell_loaded", "timeout_seconds": 300}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "console", "command": "cow Tamriel 21 18"}
+{"action": "wait_cell_loaded", "timeout_seconds": 300}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "console", "command": "cow Tamriel 22 18"}
+{"action": "wait_cell_loaded", "timeout_seconds": 300}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "console", "command": "cow Tamriel 23 18"}
+{"action": "wait_cell_loaded", "timeout_seconds": 300}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "console", "command": "cow Tamriel 32 9"}
+{"action": "wait_cell_loaded", "timeout_seconds": 300}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "console", "command": "cow Tamriel 33 9"}
+{"action": "wait_cell_loaded", "timeout_seconds": 300}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "console", "command": "cow Tamriel 34 9"}
+{"action": "wait_cell_loaded", "timeout_seconds": 300}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "console", "command": "cow Tamriel 35 9"}
+{"action": "wait_cell_loaded", "timeout_seconds": 300}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "console", "command": "cow Tamriel 41 -24"}
+{"action": "wait_cell_loaded", "timeout_seconds": 300}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "console", "command": "cow Tamriel 42 -24"}
+{"action": "wait_cell_loaded", "timeout_seconds": 300}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "console", "command": "cow Tamriel 43 -24"}
+{"action": "wait_cell_loaded", "timeout_seconds": 300}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "console", "command": "cow Tamriel 44 -24"}
+{"action": "wait_cell_loaded", "timeout_seconds": 300}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "console", "command": "cow Tamriel 12 -9"}
+{"action": "wait_cell_loaded", "timeout_seconds": 300}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "console", "command": "cow Tamriel 13 -9"}
+{"action": "wait_cell_loaded", "timeout_seconds": 300}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "console", "command": "cow Tamriel 14 -9"}
+{"action": "wait_cell_loaded", "timeout_seconds": 300}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "console", "command": "cow Tamriel 15 -9"}
+{"action": "wait_cell_loaded", "timeout_seconds": 300}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "console", "command": "save travel10"}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "load", "name": "travel10", "timeout_seconds": 300}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "quit"}

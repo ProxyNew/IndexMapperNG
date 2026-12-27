@@ -1,0 +1,8 @@
+{"action": "load", "name": "real1", "timeout_seconds": 300}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "console", "command": "save real2"}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "load", "name": "real2", "timeout_seconds": 120}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "quit"}

@@ -1,0 +1,9 @@
+{"action": "load", "name": "limit1", "timeout_seconds": 200}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "console", "command": "save limit2"}
+{"action": "wait_seconds", "seconds": 5}
+{"action": "quit"}

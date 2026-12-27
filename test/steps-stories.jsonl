@@ -1,0 +1,5 @@
+{"action": "coc", "cell": "Story05_Out"}
+{"action": "wait_cell_loaded", "timeout_seconds": 60}
+{"action": "coc", "cell": "Story04_Out"}
+{"action": "wait_cell_loaded", "timeout_seconds": 60}
+{"action": "quit"}
