@@ -67,7 +67,7 @@ one s-masters-again MAP=$runs/s-masters/IndexMapperNG.map verify masters 13,4096
 # Dialogue branches, people of a location, cells outside, links to records that are missing: without sharing the game never gets to its menu with these
 one s-stories "FRESH=1" verify stories 12,4096 test-output/stories/Plugins.txt test-output/stories
 # Every link between records, twice without sharing and once with: python -I test/graph.py <the three folders in test-output/runs>
-graph="FRESH=1 TIMEOUT=900 WITH=test-output/graphon SAVE=Data/SKSE/Plugins/IndexMapperNG-graph.txt"
+graph="FRESH=1 TIMEOUT=900 WITH=test-output/graphon SAVE=Data/SKSE/Plugins/IndexMapperNG-graph.txt,Data/SKSE/Plugins/IndexMapperNG-graph.bin"
 one s-graph-plain "ALWAYS=0 $graph" verify real-inside 254,4096 $real/Plugins.txt $real
 one s-graph-plain-2 "ALWAYS=0 $graph" verify real-inside 254,4096 $real/Plugins.txt $real
 one s-graph "$graph" verify real-inside 160,8 $real/Plugins.txt $real
@@ -79,7 +79,10 @@ one s-kept-again A=1 verify kept-again 8,4096 $kept/Plugins.txt $kept
 one s-kept-dropped A=1 verify kept-again 8,4096 test-output/dropped/Plugins.txt test-output/dropped
 # The way out: saved with sharing, loaded and saved again with the file that takes the mod out, then the game without it (0 indexes)
 one s-leave "FRESH=1" verify kept 8,4096 $kept/Plugins.txt $kept
-one s-leave-now "KEEP=1 WITH=test/leave" verify leave 254,4096 $kept/Plugins.txt $kept
+# That save again, after two of the plugins moved to an index of their own and one was taken out of the load order
+grep -v Keep10 $kept/Plugins.txt > test-output/kept-less.txt 2>/dev/null
+one s-kept-moved "MAP=$runs/s-leave/IndexMapperNG.map OWN=keep01.esp,keep07.esp" verify kept-again 10,4096 test-output/kept-less.txt $kept
+one s-leave-now "MAP=$runs/s-leave/IndexMapperNG.map WITH=test/leave" verify leave 254,4096 $kept/Plugins.txt $kept
 one s-left A=1 verify left 0,4096 $kept/Plugins.txt $kept
 for tag in $(ls $runs | grep "\.txt$" | sed 's/\.txt$//'); do
   [ "$only" = "  " ] || [[ "$only" == *" $tag "* ]] || continue

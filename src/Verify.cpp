@@ -981,13 +981,59 @@ namespace Verify {
             RE::MakeFunctionArguments());
     }
 
+    // SKSE's Actor.EquipItemById takes the id that SkyUI has for an item: a check sum of the record's number and the item's name. Scripts make
+    // it of the number in the plugin file, as SKSE does, or like iEquip of the one the record has now. Both have to equip the item
+    void AskPlayer(const char* function, std::function<void(RE::BSScript::Variable&)> then, auto... arguments) {
+        auto* vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
+        const auto handle = vm->GetObjectHandlePolicy()->GetHandleForObject(
+            std::to_underlying(RE::FormType::ActorCharacter), RE::PlayerCharacter::GetSingleton());
+        RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> answer(new Then(std::move(then)));
+        if (!vm->DispatchMethodCall(handle, "Actor", function, RE::MakeFunctionArguments(std::move(arguments)...), answer))
+            SKSE::log::info("verify mods: Actor.{} cannot be called", function);
+    }
+    std::uint32_t ItemID(std::uint32_t number, std::string_view name) {
+        std::uint32_t sum = ~number;
+        for (const char one : name) {
+            sum ^= static_cast<std::uint8_t>(one);
+            for (int bit = 0; bit < 8; ++bit) sum = sum >> 1 ^ (sum & 1 ? 0xEDB88320 : 0);
+        }
+        return ~sum;
+    }
+    void EquipNext(std::shared_ptr<std::array<Tally, 2>> tallies, std::size_t at, int done) {
+        while (at < armors.size() && (!armors[at].Renumbered() || !*armors[at].form->GetName())) ++at;
+        if (at == armors.size() || done == 6) return;
+        auto* armor = armors[at].form->As<RE::TESObjectARMO>();
+        auto* player = RE::PlayerCharacter::GetSingleton();
+        player->AddObjectToContainer(armor, nullptr, 1, nullptr);
+        const std::uint32_t mask = armor->GetFormID() >> 24 == 0xFE ? 0xFFF : 0xFFFFFF;
+        const std::uint32_t number = done % 2 ? armors[at].raw & mask : armor->GetFormID() & mask;
+        AskPlayer(
+            "EquipItemById",
+            [=](RE::BSScript::Variable&) {
+                Ask(
+                    "Utility", "Wait",
+                    [=](RE::BSScript::Variable&) {
+                        (*tallies)[done % 2](player->GetWornArmor(armor->GetFormID()) == armor,
+                            std::format("{} {:06X}, {:08X}, {}", armors[at].plugin, armors[at].raw, armor->GetFormID(), armor->GetName()));
+                        player->RemoveItem(armor, 1, RE::ITEM_REMOVE_REASON::kRemove, nullptr, nullptr);
+                        EquipNext(tallies, at + 1, done + 1);
+                    },
+                    0.5F);
+            },
+            static_cast<RE::TESForm*>(armor), static_cast<std::int32_t>(ItemID(number, armor->GetName())), std::int32_t{0}, false, false);
+    }
+
     void Mods() {
-        if (!GetModuleHandleW(L"JContainers64.dll")) return;  // without the mods
+        if (!GetModuleHandleW(L"JContainers64.dll") && !GetModuleHandleW(L"JContainersNG.dll")) return;  // without the mods
         if (GetModuleHandleW(L"MCMHelper.dll")) Menus(0, 0, 0);
         static int loads = 0;
         const bool first = ++loads == 1;
         if (first) Choose();
         if (GetModuleHandleW(L"skee64.dll")) Faces(first);
+        if (first)
+            EquipNext(std::shared_ptr<std::array<Tally, 2>>(new std::array<Tally, 2>{Tally{"mods, SKSE: an item by an id of the number of now"},
+                          Tally{"mods, SKSE: an item by an id of the number in the file"}}),
+                0, 0);
         const auto tally = [](const char* what) { return std::shared_ptr<Tally>(new Tally{what}); };
         const auto path = std::filesystem::path("Data/SKSE/Plugins/StorageUtilData/IndexMapperNGTest.json");
         const auto texts = tally(first ? "mods, JContainers: a record as text" : "mods, JContainers: a record as text, after a load");
@@ -998,6 +1044,9 @@ namespace Verify {
         const auto json = tally(first ? "mods, JsonUtil: a record in a file" : "mods, JsonUtil: a record in a file, read again");
         const auto moved = std::ranges::count_if(samples, &Sample::Renumbered);
         SKSE::log::info("verify mods: {} records, {} of them with another number", samples.size(), moved);
+        const auto set = std::make_shared<std::atomic<std::int64_t>>(0);
+        std::error_code none;
+        if (first) std::filesystem::remove(path, none);  // from an earlier start
         if (!first) {  // the file as it was written: a line has plugin and number
             std::ifstream in(path);
             const std::string text = Shared::Lower(std::string(std::istreambuf_iterator<char>(in), {}));
@@ -1042,7 +1091,12 @@ namespace Verify {
                     RE::BSFixedString("IndexMapperNGTest"), i + 7);
                 Ask(
                     "JsonUtil", "SetFormValue",
-                    [=](RE::BSScript::Variable& got) { (*json)(got.Unpack<RE::TESForm*>() == one.form, what("not set")); },
+                    [=](RE::BSScript::Variable& got) {
+                        (*json)(got.Unpack<RE::TESForm*>() == one.form, what("not set"));
+                        if (++*set == std::ssize(samples))  // written when all are in it
+                            Ask(
+                                "JsonUtil", "Unload", [](RE::BSScript::Variable&) {}, RE::BSFixedString("IndexMapperNGTest"), true, false);
+                    },
                     RE::BSFixedString("IndexMapperNGTest"), key, one.form);
             } else {
                 Ask(
@@ -1060,7 +1114,6 @@ namespace Verify {
                     RE::BSFixedString("IndexMapperNGTest"), key, static_cast<RE::TESForm*>(nullptr));
             }
         }
-        if (first) Ask("JsonUtil", "Unload", [](RE::BSScript::Variable&) {}, RE::BSFixedString("IndexMapperNGTest"), true, false);
         // Immersive Equipment Displays knows an item by the name of the plugin that made it, and keeps the record
         const auto items =
             tally(first ? "mods, Immersive Equipment Displays: an item made" : "mods, Immersive Equipment Displays: an item after a load");

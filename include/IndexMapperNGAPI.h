@@ -49,7 +49,7 @@ namespace IndexMapperNG {
     struct API {
         std::uint32_t version;  // 1. Later versions only add to the end
 
-        // The FormID a record has now. number: as in the plugin file, of its first two digits only the last six count.
+        // The FormID a record has now. number: as in the plugin file. Only its last six digits count, for a light plugin mask it with FFF.
         // 0: the plugin is not active, or has no record of that number and could not have one
         std::uint32_t (*FormID)(const char* plugin, std::uint32_t number);
 

@@ -1,6 +1,7 @@
-// Test build only. Goes through all records in memory and finds every link from one to another. The result is a count and a check sum for
-// each type of record and each place in it. The sums are made of the plugin and the number of both records and not of FormIDs, so that they
-// are the same with and without plugins that share. test/graph.py compares two runs.
+// Test build only. Goes through all records in memory and writes the links from one to another into IndexMapperNG-graph.bin: the place in
+// the record and both records, by numbers. IndexMapperNG-graph.txt says what these numbers are. A record is known by its plugin and its
+// number there and not by its FormID, so that the links are the same with and without plugins that share. test/graph.py compares the runs.
+// Not seen: most of what lies behind two pointers, and in arrays of things that are longer than 8 bytes, except for the lists in Lists.
 #include "Verify.h"
 
 #include "Engine.h"
@@ -12,7 +13,6 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
-#include <set>
 #include <unordered_map>
 
 namespace Verify {
@@ -65,30 +65,18 @@ namespace Verify {
                 return false;
             }
         }
-        std::uint64_t Mix(std::uint64_t a, std::uint64_t b) {
-            a = (a ^ b) * 0x9E3779B97F4A7C15;
-            return a ^ a >> 29;
-        }
-        // One end of a link
-        struct End {
-            std::uint64_t key;  // a check sum of the name
-            std::string name;   // plugin and number
-        };
-        std::unordered_map<std::uint64_t, End> forms;  // by address
-        std::unordered_map<std::uint32_t, const End*> ids;  // by FormID
-        std::map<std::pair<std::string, std::string>, std::pair<std::uint64_t, std::uint64_t>> sums;  // record type and place: count, sum
-        std::set<std::string> want;  // "type place" of which each link is written
+        std::unordered_map<std::uint64_t, std::uint32_t> forms;  // address of a record: its number in the file
+        std::unordered_map<std::uint32_t, std::uint32_t> ids;    // the same by FormID
+        std::map<std::string, std::uint32_t> places;             // record type and place in it: its number in the file
         std::ofstream out;
-        const End* source = nullptr;  // the record that is looked at
-        std::string type;             // and its type
+        std::uint32_t source = 0;  // the record that is looked at
+        std::string type;          // and its type
 
         // A link from that record. path: where in it, as offsets from one pointer to the next
-        void Add(const std::string& path, const End& to) {
-            auto& [count, sum] = sums[{type, path}];
-            ++count;
-            sum += Mix(source->key, to.key);
-            if (!want.empty() && want.contains(type + " " + path))
-                out << "link " << type << " " << path << " " << source->name << " " << to.name << "\n";
+        void Add(const std::string& path, std::uint32_t to) {
+            const std::uint32_t place = places.try_emplace(type + " " + path, static_cast<std::uint32_t>(places.size())).first->second;
+            const std::uint32_t link[]{place, source, to};
+            out.write(reinterpret_cast<const char*>(link), sizeof(link));
         }
         // Whether this can be a pointer
         bool Pointer(std::uint64_t word) { return word > 0x10000 && word < 0x7F0000000000 && word % 8 == 0; }
@@ -112,6 +100,32 @@ namespace Verify {
         }
     }
 
+    namespace {
+        // The lists that matter most in play, whole and with every entry's place: leveled lists, containers, inventories, form lists,
+        // factions, perks, and a cell's world and light
+        void Lists(RE::TESForm* form) {
+            const auto add = [&](const char* list, std::size_t entry, const RE::TESForm* to) {
+                if (const auto found = forms.find(reinterpret_cast<std::uint64_t>(to)); found != forms.end())
+                    Add(std::format("={} {}", list, entry), found->second);
+            };
+            if (const auto* list = skyrim_cast<RE::TESLeveledList*>(form))
+                for (std::uint32_t i = 0; i < list->entries.size(); ++i) add("leveled", i, list->entries[i].form);
+            if (const auto* list = skyrim_cast<RE::TESContainer*>(form))
+                for (std::uint32_t i = 0; i < list->numContainerObjects; ++i)
+                    if (list->containerObjects[i]) add("item", i, list->containerObjects[i]->obj);
+            if (const auto* list = skyrim_cast<RE::BGSPerkRankArray*>(form))
+                for (std::uint32_t i = 0; i < list->perkCount; ++i) add("perk", i, list->perks[i].perk);
+            if (const auto* list = form->As<RE::BGSListForm>())
+                for (std::uint32_t i = 0; i < list->forms.size(); ++i) add("form", i, list->forms[i]);
+            if (const auto* npc = form->As<RE::TESNPC>())
+                for (std::uint32_t i = 0; i < npc->factions.size(); ++i) add("faction", i, npc->factions[i].faction);
+            if (const auto* cell = form->As<RE::TESObjectCELL>()) {
+                add("world", 0, cell->GetRuntimeData().worldSpace);
+                add("light", 0, cell->GetRuntimeData().lightingTemplate);
+            }
+        }
+    }
+
     void Graph() {
         const auto start = std::chrono::steady_clock::now();
         std::map<RE::FormType, std::uint32_t> sizes(std::begin(kSizes), std::end(kSizes));
@@ -122,28 +136,24 @@ namespace Verify {
             for (const auto& [id, form] : *map)
                 if (form && id >> 24 != 0xFF) all.push_back(form);
         }
+        std::ofstream names("Data/SKSE/Plugins/IndexMapperNG-graph.txt");
+        out.open("Data/SKSE/Plugins/IndexMapperNG-graph.bin", std::ios::binary);
         forms.reserve(all.size());
-        for (const RE::TESForm* form : all) {
-            const RE::TESFile* file = form->GetFile(0);
-            const std::uint32_t id = form->GetFormID();
-            const RE::TESFile* owner = Engine::Owner(id);
-            const std::string name = std::format("{}|{:06X}",
-                Shared::Lower(owner  ? owner->fileName
-                              : file ? file->fileName
-                                     : "none"),
-                Engine::Original(id));
-            const End& end = forms[reinterpret_cast<std::uint64_t>(form)] = {Mix(std::hash<std::string>{}(name), 1), name};
-            ids[id] = &end;
+        for (std::uint32_t number = 0; number < all.size(); ++number) {
+            const RE::TESForm* form = all[number];
+            const RE::TESFile* first = form->GetFile(0);
+            const RE::TESFile* owner = Engine::Owner(form->GetFormID());
+            names << std::format("form {} {:06X} {}\n", number, Engine::Original(form->GetFormID()),
+                Shared::Lower(owner ? owner->fileName : first ? first->fileName : "none"));
+            forms[reinterpret_cast<std::uint64_t>(form)] = ids[form->GetFormID()] = number;
         }
-        if (std::ifstream in("Data/SKSE/Plugins/IndexMapperNG-want.txt"); in)
-            for (std::string line; std::getline(in, line);) want.insert(line.substr(0, line.find('\r')));
-        out.open("Data/SKSE/Plugins/IndexMapperNG-graph.txt");
         std::vector<std::uint64_t> words;
-        for (const RE::TESForm* form : all) {
+        for (RE::TESForm* form : all) {
+            source = forms.find(reinterpret_cast<std::uint64_t>(form))->second;
+            type = RE::FormTypeToString(form->GetFormType());
+            Lists(form);
             const auto size = sizes.find(form->GetFormType());
             if (size == sizes.end()) continue;
-            source = &forms.find(reinterpret_cast<std::uint64_t>(form))->second;
-            type = RE::FormTypeToString(form->GetFormType());
             words.assign(size->second / 8, 0);
             if (!Copy(words.data(), form, words.size() * 8)) continue;
             for (std::size_t i = 1; i < words.size(); ++i) {
@@ -165,17 +175,16 @@ namespace Verify {
                 } else if (i > 3) {
                     for (const std::uint32_t half : {static_cast<std::uint32_t>(word), static_cast<std::uint32_t>(word >> 32)})
                         if (half >= 0x01000000)
-                            if (const auto id = ids.find(half); id != ids.end()) Add(path + "#", *id->second);
+                            if (const auto id = ids.find(half); id != ids.end()) Add(path + "#", id->second);
                 }
             }
         }
-        for (const auto& [place, sum] : sums)
-            out << std::format("sum {} {} {} {:016X}\n", place.first, place.second, sum.first, sum.second);
+        for (const auto& [place, number] : places) names << std::format("place {} {}\n", number, place);
         out.close();
         SKSE::log::info("verify: links of {} records written in {} ms", all.size(),
             std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count());
         forms.clear();
         ids.clear();
-        sums.clear();
+        places.clear();
     }
 }

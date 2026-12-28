@@ -60,10 +60,11 @@ namespace Shared {
         // same in every map that begins with those claims. They mean nothing in an older map, or in one that got other claims since
         std::uint64_t Sum(std::size_t count) const { return sums_[count]; }
         bool Load(const std::filesystem::path& path);
-        // Reads the map from a co-save (.skse). False when there is none in it, or not a whole one
-        bool LoadCoSave(const std::filesystem::path& path);
+        // Reads the map from a co-save (.skse). False when there is none in it, not a whole one, or one whose text is not longer than that
+        bool LoadCoSave(const std::filesystem::path& path, std::size_t longer = 0);
         // Takes the longest map that the newest ten co-saves of a folder have, of those that go on from this map. When this map is not
-        // whole, they go on from the newest one that is in any co-save. False when there is none. unread: set when a co-save cannot be read
+        // whole, it is the longest of all co-saves that goes on from the newest one: the files' dates may be new, from a copy. False when
+        // there is none. unread: set when a co-save cannot be read
         bool Restore(const std::filesystem::path& folder, bool whole, bool& unread);
         // True when this map has every claim of the other, in the same order, and more
         bool Extends(const Map& other) const { return all_.size() > other.all_.size() && Sum(other.all_.size()) == other.sums_.back(); }

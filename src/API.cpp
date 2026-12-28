@@ -15,7 +15,7 @@ namespace {
 
     std::uint32_t FormID(const char* plugin, std::uint32_t number) {
         const auto file = byName.find(Shared::Lower(plugin));
-        number &= 0xFFFFFF;
+        number &= number >> 24 == 0xFE ? 0xFFF : 0xFFFFFF;  // FE: the whole FormID of a light plugin
         if (file == byName.end() || (number > 0xFFF && (file->second->IsLight() || !Engine::Number(file->second, number))))
             return 0;  // a light plugin has none above FFF
         return Engine::FormID(file->second, number);

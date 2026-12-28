@@ -30,12 +30,14 @@ Yes, if your plugin does one of these:
 No, if you only use forms you already have, `TESForm::LookupByID` with a FormID the game gave you, editor IDs, or `LookupModByName`.
 
 Index Mapper NG changes most of these places in your DLL by itself, in memory. That is a workaround: it depends on how your DLL was compiled, and
-your next build can look different to it. When it does not understand a place, it stops the game and names your DLL.
+your next build can look different to it. When it does not understand a place, it stops the game and names your DLL. It does not stop for a
+DLL that uses the API: such a place is only a line in the log then, from version 1.0.1 on. Look there, and use the API for these places too.
 
 ## Setup
 
 1. Copy [`IndexMapperNGAPI.h`](../include/IndexMapperNGAPI.h) into your project. It needs `<windows.h>`, C++11 and nothing else.
-   The header is under the MIT license, so your project keeps its own.
+   The header is under the MIT license, so your project keeps its own. If the macros of `<windows.h>` are in your way, put `#undef GetObject`
+   behind the include, and `#define NOMINMAX` before it.
 2. Include it after CommonLib (or after your own declaration of `RE::TESFile`).
 3. Ask for the API when SKSE sends `kDataLoaded`, or later:
 
@@ -64,7 +66,7 @@ void OnMessage(SKSE::MessagingInterface::Message* message) {
 | `Place(plugin)` | the place of a plugin, different for every one | `0xFFFFFFFF`: not active |
 
 - `FormID` takes the name in any case, and only the last six digits of the number count. You can pass `0x801` or `0x05000801`. For a light
-  plugin the number is at most `0xFFF`.
+  plugin the number is at most `0xFFF`: with a whole FormID of a light plugin (`FE123801`), pass `formID & 0xFFF`.
 - `FormID` does not promise that the record exists: look it up and check for null, as always.
 - `Owner` gives the plugin that *adds* a record, not the last one that changes it.
 - `version` is 1. Later versions only add functions at the end. Check it before you use a function that came later.
@@ -132,6 +134,9 @@ its plugin, as in xEdit, show the plugin's name and `Number`.
 
 Using the API for some things is fine. Index Mapper NG goes on changing the rest of your DLL, and both work together.
 
+Version 1.0.0 can still stop the game for a new build that uses the API for some things only, when it does not understand the rest. So start
+the game once with your new build before you release it.
+
 When you use it for *everything*, export this, and your code is left alone:
 
 ```cpp
@@ -160,12 +165,13 @@ extern "C" __declspec(dllexport) const char* IndexMapperNG_OwnIndex = "MyMod.esp
 - Nothing else of the API is needed for it, and without Index Mapper NG nobody reads it.
 - An index is taken for each of them. A light plugin has a slot of its own and does not need it, up to 4,096 light plugins.
 - In a playthrough where the plugin shared before, it moves to an index of its own at the next start, and the saves follow. Records
-  that your DLL made while it still shared are the exception: they are not kept. The same goes for the rare case that the plugin has to move
-  to another index later, when a removed plugin comes back that had records there.
+  that your DLL made while it still shared are the exception: they are not kept. Nor are those from before a later move, which happens
+  only when an update gives the plugin a record whose number another plugin had on that index.
 
 ## Rules
 
-- **Ask from `kDataLoaded` on.** Before that, the answer is null.
+- **Ask from `kDataLoaded` on.** Before the plugins are loaded, the answer is null. If your code also runs earlier, call `Get()` each time there
+  and do not keep a null.
 - **You may keep the pointer** until the game is closed.
 - **Ask again after the plugins are loaded again.** That only happens when the player downloads or removes Creations in the main menu. Places can
   change then, so do not keep them in a table that outlives the main menu.

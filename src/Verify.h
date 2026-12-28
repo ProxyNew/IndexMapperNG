@@ -21,6 +21,8 @@ namespace Verify {
     void Graph();                                               // Graph.cpp: writes check sums of all links between records
     void Playthrough(const RE::TESObjectCELL* cell);            // Kept.cpp: the player is in this cell
     void KeptLoaded();                                          // Kept.cpp: a save is loaded
+    void* Room();                                               // Watch.cpp: memory for an entry of a shared index; null: as usual
+    void Watch();                                               // Watch.cpp: from now on every read of these entries is noted
     void Trees();                                               // a block of distant trees is updated
     void Listen();                                              // at the start of the game
     // A message of SKSE's. alone: the game runs as it is, without any change of Index Mapper NG's

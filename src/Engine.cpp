@@ -12,13 +12,12 @@
 //      changes only the calls in the function that loads the plugin list.
 //   2. The game loads the plugin list. ResolveMasters: it reads the header of every active plugin. None has an index yet.
 //   3. The first AddFile: Plan reads the map and all plugin files, chooses who shares which index (Planner), lets Redirect look at the
-//      other
-//      DLLs, writes the map, and only then changes the rest of the game's code (InstallRecordHooks) and the other DLLs.
+//      other DLLs, writes the map, and only then changes the rest of the game's code (InstallRecordHooks) and the other DLLs.
 //      When something stands in the way, the game stops with a message. If nothing has to share yet, it starts without sharing instead.
 //   4. Every AddFile: a plugin that shares gets its shared index. The others go to the game's own function. After the last full one the
 //      entries for the shared indexes are added.
-//   5. Finish: the game has all plugins. The lists that other DLLs and scripts are to see are made (Show), and the API answers from now on.
-//   6. The game loads the records. Every FormID out of a plugin file goes through ToRuntime.
+//   5. The game loads the records. Every FormID out of a plugin file goes through ToRuntime.
+//   6. Finish: the game has all records. The lists that other DLLs and scripts are to see are made (Show), and the API answers from now on.
 //   7. A save is loaded. FindName tests that the map has what the save needs. FromSave, ResolveFormID and ResolveHandle turn each FormID in
 //      the save and in the SKSE co-save into the one that the record has now.
 //   8. A save is made: SaveMap writes the map into the co-save too.
@@ -207,7 +206,8 @@ namespace Engine {
             kConsoleCells,  // the console's list of cells
             kUniqueNPC,     // a person that a plugin takes out of a location
             kSameOrder,     // two calls: whether a save has the plugins in the game's order
-            kLateCalls = 7
+            kTriedPair = 7,  // two ingredients that were tried together
+            kLateCalls
         };
         // Everything that is called or changed in one version of the game
         struct Game {
@@ -264,7 +264,8 @@ namespace Engine {
             .moved = {{{15152, -0x9D6}, {15152, -0x87D}, {15152, -0x6CE}, {15152, -0x59A}}},
             .loops = {{{25598, 0x1FD}, {29787, 0x103}, {18843, 0xCD}}},
             .masks = {{{19102, 0x8D}, {19102, 0xAD}}},
-            .late = {{{23520, 0x30}, {13846, 0x109}, {13798, 0x54}, {22839, 0xA30}, {18353, 0x90A}, {442571, 0x4AD}, {35600, 0x16E}}},
+            .late = {{{23520, 0x30}, {13846, 0x109}, {13798, 0x54}, {22839, 0xA30}, {18353, 0x90A}, {442571, 0x4AD}, {35600, 0x16E},
+                {11237, 0x53}}},
         };
         // 1.6.640
         constexpr Game k640{
@@ -289,7 +290,7 @@ namespace Engine {
             .moved = kNow.moved,
             .loops = kNow.loops,
             .masks = kNow.masks,
-            .late = {{{23520, 0x30}, {13846, 0x109}, {13798, 0x54}, {}, {18353, 0x90A}}},
+            .late = {{{23520, 0x30}, {13846, 0x109}, {13798, 0x54}, {}, {18353, 0x90A}, {}, {}, {11237, 0x53}}},
         };
         // 1.5.97
         constexpr Game k597{
@@ -314,7 +315,7 @@ namespace Engine {
             .moved = {{{14971, -0x7C5}, {14971, -0x5E8}}},
             .loops = {{{25059, 0x1B1}, {28986, 0x101}, {18412, 0xCB}}},
             .masks = {{{18630, 0x98}, {18630, 0xC0}}},
-            .late = {{{23064, 0x2E}, {13730, 0x108}, {13684, 0x64}, {}, {17949, 0xA28}}},
+            .late = {{{23064, 0x2E}, {13730, 0x108}, {13684, 0x64}, {}, {17949, 0xA28}, {}, {}, {11124, 0x81}}},
         };
         // Skyrim VR 1.4.15 with SkyrimVRESL. That gives the game light plugins and the lists of plugins that Special Edition has, and
         // writes jumps into the game for it. Its changes and these are beside each other. This game has the code of toRuntime in six
@@ -342,7 +343,7 @@ namespace Engine {
             .moved = {{At(0x1B9CB6), At(0x1B9ED1)}},
             .loops = {{At(0x3A1A11), At(0x4507A1), At(0x26F98B)}},
             .masks = {{At(0x27B938), At(0x27B960)}},
-            .late = {{At(0x33E23E), {}, {}, {}, At(0x2530D8)}},
+            .late = {{At(0x33E23E), {}, {}, {}, At(0x2530D8), {}, {}, At(0x10FB71)}},
         };
         const Game* game = nullptr;  // the one that runs
 
@@ -551,6 +552,7 @@ namespace Engine {
             std::uint32_t sharing = 0;
             std::set<std::string, std::less<>> present{};  // the names of these plugins
             std::set<std::uint32_t> single{};  // shared indexes that only one plugin may be on, as it needs an index of its own
+            bool anyway = false;               // plugins may join where records asked for by number get another one: the map answers
 
             void Run() {
                 for (const Plugin& plugin : plugins) present.insert(plugin.name);
@@ -571,15 +573,15 @@ namespace Engine {
                 return {in.Clashes(plugin.name, index, own.named),
                     in.Clashes(plugin.name, index, own.others) + in.Clashes(plugin.name, index, own.placed)};
             }
-            // The shared index where the fewest of the plugin's records need another number, and none that is asked for by number. Two
+            // The shared index where the fewest of the plugin's records need another number, and without anyway none that is asked for by number. Two
             // maps, as several plugins may join at once: in has the numbers that those before this one are asked for by, later has all of
             // their numbers
-            static std::optional<std::uint32_t> Best(
-                const Shared::Map& in, const Shared::Map& later, const Plugin& plugin, const std::set<std::uint32_t>& all) {
+            std::optional<std::uint32_t> Best(
+                const Shared::Map& in, const Shared::Map& later, const Plugin& plugin, const std::set<std::uint32_t>& all) const {
                 std::optional<std::uint32_t> found;
                 std::size_t fewest = 0;
                 for (const std::uint32_t index : all) {
-                    if (Clashes(in, plugin, index).first) continue;
+                    if (!anyway && Clashes(in, plugin, index).first) continue;
                     const auto [fixed, others] = Clashes(later, plugin, index);
                     const std::size_t moved = fixed + others;
                     if (found && moved >= fewest) continue;
@@ -619,7 +621,11 @@ namespace Engine {
 
             // The plugins that share since before. moves: those whose records are asked for by number go where they have these numbers
             void Stay(bool moves) {
+                // What a plugin had for itself stays closed, also when it is not active or not alone any more: saves can have records there
+                // that a DLL made for it, which the map does not know. A claim with a * before the plugin's name says so
                 single.clear();
+                for (const Shared::Claim& claimed : map.All())
+                    if (claimed.name.starts_with('*')) single.insert(claimed.index);
                 for (const Plugin& plugin : plugins)
                     if (const auto index = map.Index(plugin.name); index && plugin.wants.alone && !Crowded(plugin.name, *index))
                         single.insert(*index);
@@ -632,8 +638,14 @@ namespace Engine {
                     // After an update, or with new settings of another mod, a record can be asked for by a number that it does not have
                     const bool lone = plugin.wants.alone;  // it needs an index of its own, which can also be new since the last start
                     const auto [askedForm, unasked] = Clashes(map, plugin, *index);
-                    const bool leaves = lone && (unasked || Crowded(plugin.name, *index));
-                    if (askedForm && !leaves && !moves) {
+                    // Everybody else leaves an index that a plugin has for itself, as when they come back after it got that
+                    const bool own = map.Index("*" + plugin.name) == index;
+                    const bool shut = std::ranges::any_of(map.All(), [&](const Shared::Claim& other) {
+                        return other.index == *index && other.name.starts_with('*') && other.name != "*" + plugin.name;
+                    });
+                    const bool leaves = (lone && (unasked || (Crowded(plugin.name, *index) && !own))) || shut;
+                    const auto stays = [&] {
+                        if (!askedForm) return;
                         for (const std::string& dll : Redirect::JoinsUnasked(settings.trust))
                             Stop(std::format(
                                 "The active plugins do not fit into {} indexes: files ask for records of {} by number that have another "
@@ -641,17 +653,30 @@ namespace Engine {
                                 settings.maxFull, plugin.file->fileName, dll));
                         DETAIL("  {}: stays, although files ask for records by number that have another one: the map answers",
                             plugin.file->fileName);
-                    }
+                    };
+                    if (!leaves && !moves) stays();
                     if (leaves || (moves && askedForm)) {
                         const auto all = Used();
                         index = lone ? std::nullopt : Best(map, map, plugin, Open(all));
-                        for (std::uint32_t next = 0; !index; ++next)
-                            if (const auto [fixed, others] = Clashes(map, plugin, next); !all.contains(next) && !fixed && !(lone && others))
+                        for (std::uint32_t next = 0; !index && next < 0x100; ++next)
+                            if (const auto [fixed, others] = Clashes(map, plugin, next);
+                                !all.contains(next) && !single.contains(next) && !fixed && !(lone && others))
                                 index = next;
-                        if (lone) single.insert(*index);
-                        DETAIL("  {}: to another shared index, {}", plugin.file->fileName,
-                            lone ? "without others, for a script, a DLL or Keep" : "for records asked for by number");
-                        Claim({{&plugin, *index}});
+                        if (!index && lone) Stop("There is no room for more plugins in a shared index.");
+                        if (index) {
+                            DETAIL("  {}: to another shared index, {}", plugin.file->fileName,
+                                lone   ? "without others, for a script, a DLL or Keep"
+                                : shut ? "as another plugin has the old one for itself"
+                                       : "for records asked for by number");
+                            Claim({{&plugin, *index}});
+                        } else {
+                            index = map.Index(plugin.name);  // no room
+                            stays();
+                        }
+                    }
+                    if (lone) {
+                        single.insert(*index);
+                        map.Add("*" + plugin.name, *index, {}, false);
                     }
                     where.emplace_back(&plugin, *index);
                 }
@@ -660,8 +685,8 @@ namespace Engine {
 
             // Tries to put these plugins on the indexes in all. The result is the map with them, and how many of their records have another
             // number there. Null: they do not fit
-            static std::optional<std::pair<Shared::Map, std::size_t>> Together(
-                const std::vector<const Plugin*>& joining, const std::set<std::uint32_t>& all) {
+            std::optional<std::pair<Shared::Map, std::size_t>> Together(
+                const std::vector<const Plugin*>& joining, const std::set<std::uint32_t>& all) const {
                 Shared::Map with = map, later = map;
                 for (const Plugin* plugin : joining) {
                     const auto index = Best(with, later, *plugin, all);
@@ -729,7 +754,8 @@ namespace Engine {
                     const auto leave =
                         settings.always ? static_cast<std::uint32_t>(fulls.size()) : total - std::min(total, settings.maxFull);
                     std::set<std::uint32_t> all = active;
-                    for (std::uint32_t next = 0; std::ssize(all) < shared + more; ++next) all.insert(next);
+                    for (std::uint32_t next = 0; std::ssize(all) < shared + more; ++next)
+                        if (!single.contains(next)) all.insert(next);
                     std::vector<const Plugin*> joining(lights);
                     joining.insert(joining.end(), fulls.begin(), fulls.begin() + leave);
                     // The ones with the most records asked for by number choose their index first
@@ -748,6 +774,10 @@ namespace Engine {
                 }
                 if (!chosen) {
                     if (again) return false;
+                    if (!anyway && Redirect::JoinsUnasked(settings.trust).empty()) {
+                        anyway = true;
+                        return Join(false);
+                    }
                     Stop(std::format(
                         "The active plugins do not fit into {} indexes. {} full plugins cannot share one: settings, scripts or DLLs of "
                         "other mods need them as they are. Deactivate or merge some.",
@@ -802,20 +832,24 @@ namespace Engine {
             for (const Plugin& plugin : plugins)
                 formerSharers[plugin.name] = {.file = plugin.file, .light = plugin.light, .index = 0, .name = plugin.file->fileName};
             for (const Shared::Claim& claimed : map.All()) {
+                if (claimed.name.starts_with('*')) continue;
                 const auto found = formerSharers.find(claimed.name);
                 auto& parts = formerIndexes[claimed.index].parts;
                 for (const Shared::Run& run : claimed.runs) parts.push_back({run, found == formerSharers.end() ? nullptr : &found->second});
                 if (found == formerSharers.end())
                     SKSE::log::warn("{} is not active: what your saves have of it is gone once they are saved again", claimed.name);
             }
+            std::map<std::uint32_t, std::set<const Sharer*>> onIndex;
+            for (const auto& [name, plugin] : formerSharers)
+                if (const auto number = map.Index(name)) onIndex[*number].insert(&plugin);
             for (auto& [number, index] : formerIndexes) {
-                // The only active plugin of the index, if there is just one. Parts without a plugin belong to plugins that are not active
-                const auto first = std::ranges::find_if(index.parts, [](const Part& part) { return part.plugin != nullptr; });
-                if (first != index.parts.end()) {
-                    auto* only = const_cast<Sharer*>(first->plugin);
-                    const auto fits = [&](const Part& part) { return !part.plugin || part.plugin == only; };
-                    if (std::ranges::all_of(index.parts, fits)) GiveRest(*only, index);
-                }
+                // The only active plugin on the index, if there is just one: another can have been there before. When none is on it now, the
+                // only one that was. Parts without a plugin belong to plugins that are not active
+                std::set<const Sharer*> ever;
+                for (const Part& part : index.parts)
+                    if (part.plugin) ever.insert(part.plugin);
+                const auto& now = onIndex[number];
+                if (const auto& of = now.empty() ? ever : now; of.size() == 1) GiveRest(const_cast<Sharer&>(**of.begin()), index);
                 Arrange(index);
             }
             SKSE::log::info(
@@ -847,7 +881,7 @@ namespace Engine {
             }
             for (const Plugin& plugin : plugins)
                 if (const auto found = sharers.find(plugin.file);
-                    found != sharers.end() && plugin.wants.alone &&
+                    found != sharers.end() && (plugin.wants.alone || map.Index("*" + plugin.name) == found->second.index) &&
                     std::ranges::count(sharers, found->second.index, [](const auto& one) { return one.second.index; }) == 1)
                     GiveRest(found->second, sharedIndexes.find(found->second.index)->second);
             for (auto& [number, index] : sharedIndexes) Arrange(index);
@@ -967,7 +1001,11 @@ namespace Engine {
         RE::TESFile* Construct(const char* path, const char* name) {
             static const REL::Relocation<RE::TESFile*(void*, const char*, const char*, std::uint32_t, std::uint32_t, void*)> construct{
                 game->construct.address()};
-            return construct(RE::malloc(sizeof(RE::TESFile)), path, name, 0x800, 0, nullptr);
+            void* room = nullptr;
+#ifdef INDEXMAPPER_VERIFY
+            room = Verify::Room();
+#endif
+            return construct(room ? room : RE::malloc(sizeof(RE::TESFile)), path, name, 0x800, 0, nullptr);
         }
 
         // The lists of plugins as other DLLs are to see them. In the game's own lists there is an entry for each shared index instead of
@@ -1033,6 +1071,9 @@ namespace Engine {
                         Stop("The game's list of plugins is not as expected.");
                 }
                 if (vrLists) std::memcpy(shown.data.data() + 0xD70, static_cast<const void*>(vrLists), sizeof(*vrLists));
+#ifdef INDEXMAPPER_VERIFY
+                if (std::ranges::all_of(sharedIndexes, [](const auto& index) { return index.second.file != nullptr; })) Verify::Watch();
+#endif
             }
             static inline REL::Relocation<decltype(&Call)> original;
         };
@@ -1050,7 +1091,7 @@ namespace Engine {
                 // when one takes a plugin by its index, it must not be another plugin
                 if (vrLists || !StandsForIndex(file)) shown.full.push_back(file);
             }
-            const std::size_t kept = vrLists ? files.size() : 0;
+            const std::size_t kept = shown.full.size();
             for (std::uint32_t i = 0; i < sharing.size(); ++i) sharers.find(sharing[i])->second.tag = i;
             tagged = sharing;
             for (RE::TESFile* file : sharing) (sharers.find(file)->second.light ? shown.light : shown.full).push_back(file);
@@ -1308,10 +1349,15 @@ namespace Engine {
                 // reference. For those that the game does not find now, the file's number is put back for the next time
                 std::vector<std::pair<decltype(&block->treeGroups[0]->instances[0]), std::uint32_t>> changed;
                 for (auto* group : block->treeGroups)
-                    for (auto& tree : group->instances)
-                        if (const std::uint32_t raw = tree.id;
-                            !(raw >> 24) && !(reinterpret_cast<const std::uint8_t*>(&tree)[0x10] & 2) && (tree.id = TreeFormID(raw)) != raw)
+                    for (auto& tree : group->instances) {
+                        // The Creation Kit writes an index before the number. Older games keep that and leave it out in the search
+                        const std::uint32_t raw = tree.id, number = game == &kNow ? raw : raw & 0xFFFFFF;
+                        if (number >> 24 || reinterpret_cast<const std::uint8_t*>(&tree)[0x10] & 2) continue;
+                        if (const std::uint32_t now = TreeFormID(number); now != number) {
+                            tree.id = now;
                             changed.emplace_back(&tree, raw);
+                        }
+                    }
                 original(block);
                 for (const auto& [tree, raw] : changed)
                     if (!(reinterpret_cast<const std::uint8_t*>(tree)[0x10] & 2)) tree->id = raw;
@@ -1413,6 +1459,16 @@ namespace Engine {
         struct SameOrder {
             static bool Call(void* first, void* second, void* third, void* fourth) {
                 return !sharers.empty() || !formerIndexes.empty() || original(first, second, third, fourth);
+            }
+            static inline REL::Relocation<decltype(&Call)> original;
+        };
+        // The game keeps two ingredients that were tried together with the larger FormID first, and does not look when it reads them from a
+        // save. Which is larger can have changed: the alchemy menu would forget what was tried. This reads the second one
+        struct ReadTried {
+            static void Call(void* save, std::uint32_t* second) {
+                original(save, second);
+                std::uint32_t* first = second + (REL::Module::IsAE() ? 14 : -2);  // both are on the stack of the function that asks
+                if (*first < *second) std::swap(*first, *second);
             }
             static inline REL::Relocation<decltype(&Call)> original;
         };
@@ -1582,7 +1638,7 @@ namespace Engine {
             else if (at)
                 SKSE::log::warn(
                     "another DLL has changed {:X}: something may be wrong with sharing plugins (the lines of a dialogue branch, coc to a "
-                    "named cell outside, the message that mods are loaded, or help for cells)",
+                    "named cell outside, the message that mods are loaded, help for cells, or tried ingredients)",
                     at - REL::Module::get().base());
         }
 
@@ -1739,6 +1795,7 @@ namespace Engine {
             HookLate<IsOfficial>(kOfficial);
             HookLate<ListCells>(kConsoleCells);
             HookLate<Again>(kUniqueNPC);
+            HookLate<ReadTried>(kTriedPair);
             HookLate<SameOrder<0>>(kSameOrder);
             HookLate<SameOrder<1>>(kSameOrder + 1);
             HookFlags();

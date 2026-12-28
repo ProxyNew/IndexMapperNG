@@ -86,6 +86,15 @@ namespace Redirect {
             if (shares) at->reg[To] = Engine::Tag(file);
             Go(at, hook, shares);
         }
+        // One: a FormID that the DLL cuts the number out of next. That gets the number in the plugin file
+        template <Register One>
+        void NumberInFile(Registers* at, const Hook* hook) {
+            const std::uint32_t formID = at->Low(One);
+            if (OnShared(formID)) at->reg[One] = (formID & 0xFF000000) | InFile(formID);
+            at->next = hook->after;
+        }
+        // Dlls.cpp takes the number that is cut out here for one of the game's, but it is from a file or a text: nothing is to be changed
+        void AsWritten(Registers* at, const Hook* hook) { at->next = hook->after; }
         // rax gets the plugin of the FormID in ecx
         void PluginOfFormID(Registers* at, const Hook* hook) {
             const std::uint32_t formID = at->Low(rcx);
@@ -164,14 +173,16 @@ namespace Redirect {
 
         // ---- SSE Display Tweaks ----
 
-        // rsi: the plugin. edi gets its place in the table. Always
+        // rsi: the plugin. To gets its place in the table. Always
+        template <Register To>
         void ScreenTable(Registers* at, const Hook* hook) {
-            at->reg[rdi] = KeyWithSlot(at->File(rsi));
+            at->reg[To] = KeyWithSlot(at->File(rsi));
             GoOn(at, hook);
         }
-        // rbx: the loading screen. edx gets the place of its plugin. Always
+        // Screen: the loading screen. edx gets the place of its plugin. Always
+        template <Register Screen>
         void ScreenPlugin(Registers* at, const Hook* hook) {
-            const std::uint32_t formID = at->Memory<const RE::TESForm>(rbx).GetFormID();
+            const std::uint32_t formID = at->Memory<const RE::TESForm>(Screen).GetFormID();
             const RE::TESFile* file = formID >> 24 == 0xFF ? nullptr : Engine::Owner(formID);
             at->reg[rdx] = file ? KeyWithSlot(file) : 0xFFFFFFFF;  // that is in no table
             GoOn(at, hook);
@@ -322,6 +333,21 @@ namespace Redirect {
             // 100h is no index, so that a record of another plugin is left out
             at->reg[rax] = formID >> 24 == index && Engine::Owner(formID) != listed ? 0x100 : formID >> 24;
             at->next = hook->after;
+        }
+
+        // ---- Beeing Female NG ----
+
+        // movzx r8d, byte ptr [rbx+478h]: rbx has the plugin whose quests are looked for
+        void QuestFile(Registers* at, const Hook* hook) {
+            listed = at->File(rbx);
+            at->next = hook->after;
+        }
+        // cmp byte ptr [Form+17h], r8b; jne: is this quest that plugin's? Always
+        template <Register Form>
+        void QuestOfFile(Registers* at, const Hook* hook) {
+            const std::uint32_t formID = FormIDAt(at->reg[Form]);
+            const bool same = formID >> 24 == (at->Low(r8) & 0xFF) && (!OnShared(formID) || Engine::Owner(formID) == listed);
+            GoTo(at, hook, same ? 6 : hook->site.disp);
         }
 
         // ---- JContainers VR ----
@@ -1144,14 +1170,27 @@ namespace Redirect {
             Go(at, hook, file);
         }
 
+        // ---- JContainers-NG (JContainersNG.dll) ----
+
+        // edi: a FormID. The DLL asks an object of its own for the name of the plugin with that index: [rbp-1] gets the text, [rbp+7] its
+        // length and [rbp+0Fh] whether there is one. Goes on behind that call
+        void NameForFile(Registers* at, const Hook* hook) {
+            const RE::TESFile* file = SharingOwner(at->Low(rdi));
+            if (file) {
+                at->Memory<const char*>(rbp, -1) = file->fileName;
+                at->Memory<std::uint64_t>(rbp, 7) = std::strlen(file->fileName);
+                at->Memory<bool>(rbp, 0xF) = true;
+            }
+            Go(at, hook, file != nullptr);
+        }
+
         // ---- OStim ----
 
         // The DLL has found the plugin in rax in the list of light ones, and it is a full one that shares. ecx: the number. The FormID goes
-        // to the stack: the last byte of the replaced code says where. Always
+        // to the stack. Always
         void SceneFormID(Registers* at, const Hook* hook) {
             const auto* file = at->File(rax);
-            at->Stack<std::uint32_t>(hook->base[hook->site.at + 0x1D]) =
-                std::uint32_t{file->compileIndex} << 24 | Engine::Number(file, at->Low(rcx));
+            at->Stack<std::uint32_t>(0x40) = std::uint32_t{file->compileIndex} << 24 | Engine::Number(file, at->Low(rcx));
             GoTo(at, hook, 0x1E);
         }
         // The same with the number in edi, that gets the FormID. Always
@@ -1222,13 +1261,24 @@ namespace Redirect {
             Saved(at, hook, at->Stack<std::uint32_t>(0x40), at->Memory<std::uint32_t>(rbp, -0x60));
         }
 
-        // ---- Follower Forage ----
+        // ---- SkyrimNet (SkyrimNet.dll) ----
 
-        // rcx: a plugin file. The FormID of its current record, [rcx+290h], is the game's already. The DLL takes it for one with a place
-        // among the masters and calls a function for that. eax gets it as it is. Always
+        // r12d: a FormID. The DLL takes the plugin at that index from a list into rbx, for its name, and leaves when there is none. Goes on
+        // behind that
+        void PluginForMark(Registers* at, const Hook* hook) {
+            const std::uint32_t formID = at->Low(r12);
+            if (OnShared(formID)) at->Point(rbx, Engine::Owner(formID));
+            Go(at, hook, OnShared(formID));
+        }
+
+        // ---- Follower Forage, Easy Distribution Framework, Modex ----
+
+        // File: a plugin file. The FormID of its current record, at 290h there, is the game's already. The DLL takes it for one with a place
+        // among the masters and calls a function for that. eax gets it as it is. Always goes on behind that call
+        template <Register File>
         void CurrentRecord(Registers* at, const Hook* hook) {
-            at->reg[rax] = at->Memory<const std::uint32_t>(rcx, 0x290);
-            GoTo(at, hook, 11);
+            at->reg[rax] = at->Memory<const std::uint32_t>(File, 0x290);
+            GoOn(at, hook);
         }
 
         // ---- Faster Objects (SkyrimPrecombines.dll) ----
@@ -1239,10 +1289,20 @@ namespace Redirect {
 
         // ---- Community Shaders ----
 
-        // and eax, FFFFFFh: eax has a FormID and gets the number in the plugin file. Always
-        void LightNumber(Registers* at, const Hook* hook) {
-            at->reg[rax] = Engine::Original(at->Low(rax)) & 0xFFFFFF;
-            GoTo(at, hook, 5);
+        // rax: a plugin, and [rbp+17h] a record's number in it. ebx gets the FormID. Always
+        void SettingsFormID(Registers* at, const Hook* hook) {
+            at->reg[rbx] = Engine::FormID(at->File(rax), at->Memory<const std::uint32_t>(rbp, 0x17));
+            GoOn(at, hook);
+        }
+
+        // ---- Undaunted, Mundusform ----
+
+        // rcx: a plugin, or a light one, and esi a record's number in it. esi gets the FormID, when the plugin shares
+        void AddedFormID(Registers* at, const Hook* hook) {
+            const auto* file = at->File(rcx);
+            const bool shares = file && Engine::Shares(file->compileIndex);
+            if (shares) at->reg[rsi] = Engine::FormID(file, at->Low(rsi) & 0xFFFFFF);
+            Go(at, hook, shares);
         }
 
         // ---- Costume Expansion Framework ----
@@ -1324,12 +1384,20 @@ namespace Redirect {
                 {
                     .functions = {Dlls::kFilter},
                     .places = {
-                        {.handler = ScreenTable, .length = 6, .to = 0x1E,
+                        {.handler = ScreenTable<rdi>, .length = 6, .to = 0x1E,
                             .code = "8B 86 38 04 00 00 C1 E8 09 A8 01 75 04 8B F9 EB 0D 0F B7 BE 7A 04 00 00 81 CF 00 E0 0F 00 4D 8B "
                                     "2C 24"},
-                        {.handler = ScreenPlugin, .length = 10, .to = 0x1E,
+                        {.handler = ScreenPlugin<rbx>, .length = 10, .to = 0x1E,
                             .code = "0F B6 53 17 81 FA FF 00 00 00 0F 84 ?? ?? ?? ?? 81 FA FE 00 00 00 75 06 8B 53 14 C1 EA 0C 4D 8B "
                                     "50 08"},
+                    },
+                },
+                // The same mod, in the version 0.5.26 that somebody else has built
+                {
+                    .functions = {0x1EE29264},
+                    .places = {
+                        {.handler = ScreenTable<rbx>, .length = 6, .to = 0x25, .code = "8B 86 38 04 00 00 C1 E8 09 A8 01 75 0B"},
+                        {.handler = ScreenPlugin<r15>, .length = 5, .to = 0x39, .code = "41 0F B6 47 17 3C FF 0F 84"},
                     },
                 },
                 // SmartTalk. Its quest filter names plugins by their index, in tables and in FormIDs that it reads out of plugin files.
@@ -1592,7 +1660,7 @@ namespace Redirect {
                 // AddItemMenu SE. It has a page for each plugin, by the index. Without the patch plugins on one index have one page with
                 // the items of all of them.
                 {
-                    .functions = {0xCDF9D185, 0x54D8840C, 0x795C56DA, 0x25989BAB},
+                    .functions = {0xCDF9D185, 0x3AEA6805, 0xB371E02C, 0x6451E266},
                     .places = {
                         {.handler = MenuKey, .length = 7,
                             .code = "0F B6 86 78 04 00 00 89 44 24 40 48 8B 15"},
@@ -1665,8 +1733,6 @@ namespace Redirect {
                     .places = {
                         {.handler = FixedFormID<rax, 0x804>, .length = 5, .to = 0xB,
                             .code = "8B CA C1 E1 18 81 C9 04 08 00 00"},
-                        {.handler = FixedFormID<rbx, 0x800>, .length = 5, .to = 0x9,
-                            .code = "8B CF C1 E1 18 0F BA E9 0B"},
                         {.handler = FixedFormID<rax, 0x81E>, .length = 5, .to = 0xB,
                             .code = "8B CA C1 E1 18 81 C9 1E 08 00 00"},
                         {.handler = KeepDigits, .length = 6, .to = 0xC6,
@@ -1682,6 +1748,43 @@ namespace Redirect {
                             .code = "41 0F B7 BF 7A 04 00 00 03 F8 48 89 74 24 20"},
                         {.handler = KeyOfPlugin<r14, rdx>, .length = 10, .to = 0xA,
                             .code = "41 0F B7 96 7A 04 00 00 03 D0 49 8B 40 08"},
+                    },
+                },
+                // The same mod, in the version 0.4.1 that somebody else has built
+                {
+                    .functions = {0x262CC3D6, 0x08ACC9DD},
+                    .places = {
+                        {.handler = KeyOfPlugin<r13, rdi>, .length = 10, .to = 0xA, .code = "41 0F B7 BD 7A 04 00 00 03 F8"},
+                        {.handler = KeyOfPlugin<r13, rdx>, .length = 10, .to = 0xA, .code = "41 0F B7 95 7A 04 00 00 03 D0"},
+                    },
+                },
+                // Community Shaders, as some others build it. A plugin and a number of its settings become a FormID. Without the patch that
+                // is another record's.
+                {
+                    .functions = {0xC1DB9F2E, 0xA1AD18C4},
+                    .places = {
+                        {.handler = SettingsFormID, .length = 5, .to = 0x11,
+                            .code = "8B D9 C1 E3 0C 41 0F B7 06 0B D8 C1 E3 0C 0B 5D 17 89 5D 6F"},
+                    },
+                },
+                // Undaunted 1.4.1 and Mundusform, for 1.5.97: their script function that gets a record of a plugin. Without the patch it
+                // gives another plugin's record, or none.
+                {
+                    .functions = {0x0097D34D},
+                    .places = {
+                        {.handler = AddedFormID, .length = 8, .to = 0x42,
+                            .code = "44 0F B6 81 78 04 00 00 41 8B C0 C1 E0 18 03 F0"},
+                    },
+                },
+                // Beeing Female NG: its script functions that find and count a plugin's quests, for its add-ons. Without the patch those of
+                // the plugins that share its index are among them.
+                {
+                    .functions = {0x4396EE7C, 0x715A70EF},
+                    .places = {
+                        {.handler = QuestFile, .length = 8, .code = "44 0F B6 83 78 04 00 00 8B 50 10 85 D2 74 2F"},
+                        {.handler = QuestOfFile<rbx>, .length = 6, .to = 0xC, .code = "44 38 43 17 75 06 85 FF 7E 3E FF CF"},
+                        {.handler = QuestFile, .length = 8, .code = "44 0F B6 83 78 04 00 00 8B 50 10 85 D2 74 2B"},
+                        {.handler = QuestOfFile<rax>, .length = 6, .to = 8, .code = "44 38 40 17 75 02 FF C7"},
                     },
                 },
                 // RoadsBetween. It reads worlds and navmeshes out of plugin files. Without the patch roads and doors are attached to other
@@ -1833,7 +1936,7 @@ namespace Redirect {
                 // IntelEngine. The files with portraits are named by plugin and number, with a table of names by index. Without the patch a
                 // portrait is missing, or is another character's.
                 {
-                    .functions = {0x7704EBC0, 0x0661A228, 0x3190973D, 0xC26A1A20, 0xE21CF7BD},
+                    .functions = {0x7704EBC0, 0x6176D203, 0xC26A1A20, 0xE21CF7BD},
                     .places = {
                         {.handler = PortraitTable, .length = 10, .to = 0xA,
                             .code = "48 8B 4C 24 30 E8 ?? ?? ?? ?? 89 44 24 20 48 8D 44 24 50 48 8D 4C 24 38"},
@@ -1974,7 +2077,7 @@ namespace Redirect {
                 // Equipment Toggle. It has a file for each save, with actors by FormID and a list of plugins with their indexes. Without
                 // the patch what is set for an actor is another actor's after a load.
                 {
-                    .functions = {0x6E2E7D2E, 0x1B554C3A, 0xB166EABE, 0xD565D60A},
+                    .functions = {0x6E2E7D2E, 0xB166EABE, 0x75B92BE6, 0x92A99336},
                     .places = {
                         {.handler = ToggleWrite, .length = 12, .to = 0xC,
                             .code = "48 89 75 C7 48 C7 45 CF 06 00 00 00 4C 8D 45 87 48 8D 55 C7 48 8D 4D E7 E8 ?? ?? ?? ??"},
@@ -2188,9 +2291,18 @@ namespace Redirect {
                     .files = {"ostim.dll"}, .mustFit = true,
                     .places = {
                         {.handler = SceneFormID, .length = 7,
-                            .code = "0F B6 80 78 04 00 00 EB 0C 0F B7 80 7A 04 00 00 0D 00 E0 0F 00 C1 E0 0C 03 C1 89 44 24 ??"},
+                            .code = "0F B6 80 78 04 00 00 EB 0C 0F B7 80 7A 04 00 00 0D 00 E0 0F 00 C1 E0 0C 03 C1 89 44 24 40"},
                         {.handler = SceneFormIDInRdi, .length = 7,
                             .code = "0F B6 80 78 04 00 00 EB 0C 0F B7 80 7A 04 00 00 0D 00 E0 0F 00 C1 E0 0C 81 C7 00 00 00 FE 03 F8"},
+                    },
+                },
+                // JContainers-NG. It writes a form into a text or a JSON file as plugin and number, and takes the plugin's name from the list
+                // by the first byte. Without the patch that is another plugin's name.
+                {
+                    .files = {"jcontainersng.dll"}, .mustFit = true,
+                    .places = {
+                        {.handler = NameForFile, .length = 13, .to = 13,
+                            .code = "48 8B 01 44 8A C3 48 8D 55 FF FF 50 08 41 BF FF FF FF 00"},
                     },
                 },
                 // OMilkEconomy. It keeps the progress of actors in a file beside each save, by FormID. Without the patch it is another
@@ -2302,8 +2414,116 @@ namespace Redirect {
                 {
                     .files = {"followerforage.dll"},
                     .places = {
-                        {.handler = CurrentRecord, .length = 11,
+                        {.handler = CurrentRecord<rcx>, .length = 11, .to = 11,
                             .code = "8B 91 90 02 00 00 E8 ?? ?? ?? ?? 44 8B E0"},
+                    },
+                },
+                // Next-Gen Decapitations: FormIDs in the co-save, for the actors that lost their heads and for these heads.
+                {
+                    .files = {"nextgendecapitations.dll"},
+                    .places = {
+                        {.handler = SavedOnStack<0x34, 0x30>, .length = 7, .code = "8B 44 24 30 89 45 AF"},
+                    },
+                },
+                // OSL Aroused: FormIDs in the co-save, for armor and the keywords that the player gave it. It asks SKSE what the armor's is now,
+                // and goes on with the old one.
+                {
+                    .files = {"oslaroused.dll"},
+                    .places = {
+                        {.handler = SavedAt<rbp, 0x77>, .length = 5, .code = "4C 89 6C 24 30 4C 89 6C 24 38 B9 20 00 00 00"},
+                        {.handler = SavedAt<rbp, 0x7F>, .length = 5, .code = "4C 8B 74 24 30 49 8B 46 08 49 8B CE 8B 55 7F"},
+                    },
+                },
+                // PAPER: the same, for changes of an inventory that wait for their scripts when the game is saved.
+                {
+                    .files = {"paper.dll"}, .minor = true,
+                    .places = {
+                        {.handler = SavedOnStack<0x58>, .length = 6, .code = "41 B8 08 00 00 00 48 8D 55 B8 48 8B CE"},
+                        {.handler = SavedOnStack<0x30, 0x218>, .length = 6, .code = "41 B8 04 00 00 00 48 8D 55 90"},
+                        {.handler = SavedOnStack<0x5C>, .length = 6, .code = "41 B8 08 00 00 00 48 8D 55 C0 48 8B CE"},
+                        {.handler = SavedOnStack<0x38, 0x34>, .length = 6, .code = "41 B8 04 00 00 00 48 8D 55 94"},
+                    },
+                },
+                // Complete Perk Points Control: a FormID in the co-save, for the level of a custom skill. Without the patch the player gets the
+                // perk points of that skill once more.
+                {
+                    .files = {"customskillpoints.dll"},
+                    .places = {
+                        {.handler = SavedOnStack<0x2C>, .length = 6, .code = "41 B8 08 00 00 00 48 8D 54 24 38"},
+                    },
+                },
+                // Base Object Swapper 3.4. The number that a reference has now decides what it is swapped for by chance. Tools that make
+                // distant objects go by the one in the plugin file.
+                {
+                    .files = {"po3_baseobjectswapper.dll", "po3_baseobjectswappervr.dll"}, .minor = true,
+                    .places = {
+                        {.handler = NumberInFile<r9>, .length = 7,
+                            .code = "41 81 F9 00 00 00 FF 72 0A 41 8B C1 48 83 C4 40 41 5E C3"},
+                    },
+                },
+                // RaceSwapper. The number that an NPC has now decides about its random look, when a light plugin changes the NPC last.
+                {
+                    .files = {"raceswapper.dll"}, .minor = true,
+                    .places = {
+                        {.handler = NumberInFile<rax>, .length = 5, .code = "25 FF 0F 00 00 4C 8D 75 25 31 DB"},
+                    },
+                },
+                // SexLab P+ 2.17.1 for 1.7.104 and 2.19.0 for VR. How an item is stripped is written with the number that the record has now,
+                // and is not found again at the next start.
+                {
+                    .files = {"sexlabutil.dll"}, .minor = true,
+                    .places = {
+                        {.handler = NumberInFile<rcx>, .length = 6, .code = "81 E1 FF FF FF 00 0F 10 02 41 0F 11 06"},
+                    },
+                },
+                // ShowRaceMenuNPC and RaceMenu Portraits. The numbers in presets are those of plugin files.
+                {
+                    .files = {"showracemenunpc.dll"}, .minor = true,
+                    .places = {
+                        {.handler = AsWritten, .length = 6, .code = "23 D0 48 8D 4D BF"},
+                        {.handler = AsWritten, .length = 7, .code = "41 81 E3 FF FF FF 00 4C 8B 12"},
+                        {.handler = AsWritten, .length = 7, .code = "41 81 E0 FF FF FF 00 C1 E8 18 8B C8"},
+                    },
+                },
+                {
+                    .files = {"racemenuportraits.dll"}, .minor = true,
+                    .places = {
+                        {.handler = AsWritten, .length = 6, .code = "81 E3 FF FF FF 00 89 9D 10 01 00 00"},
+                        {.handler = AsWritten, .length = 5, .code = "23 D0 89 55 50 48 8B C7"},
+                        {.handler = AsWritten, .length = 6, .code = "81 E6 FF 0F 00 00 89 75 48"},
+                    },
+                },
+                // Headpart Whitelist. Its log names a plugin by the index.
+                {
+                    .files = {"po3_headpartwhitelist.dll"}, .minor = true,
+                    .places = {
+                        {.handler = KeyOfPlugin<rsi, rbx>, .length = 7, .to = 0x16,
+                            .code = "0F B6 9E 78 04 00 00 EB 0D 0F B7 9E 7A 04 00 00 81 CB 00 E0 0F 00"},
+                    },
+                },
+                // SkyrimNet. It keeps a marked place, and records that its dashboard sends, as plugin and number. Functions of its own give the
+                // list and its length. Without the patch that is another plugin's name.
+                {
+                    .files = {"skyrimnet.dll"},
+                    .places = {
+                        {.handler = PluginForMark, .length = 5, .to = 5, .code = "49 8B 5C DD 00 48 85 DB 0F 84 ?? ?? ?? ?? C5 F9 EF C0"},
+                    },
+                },
+                // Easy Distribution Framework and Modex. They do the same with the cells they list. Without the patch a cell of a plugin that
+                // shares can be listed under one of its masters.
+                {
+                    .files = {"edf.dll", "modex.dll"},
+                    .places = {
+                        {.handler = CurrentRecord<rbx>, .length = 9, .to = 14,
+                            .code = "8B 93 90 02 00 00 48 8B CB E8 ?? ?? ?? ?? 89"},
+                    },
+                },
+                // Modex 3.0.2
+                {
+                    .files = {"modex.dll"},
+                    .places = {
+                        {.handler = CurrentRecord<rdi>, .length = 9, .to = 14,
+                            .code = "8B 97 90 02 00 00 48 8B CF E8 ?? ?? ?? ?? 89"},
                     },
                 },
                 // Faster Objects. It counts FormIDs on from the one of a plugin's number 0. Without the patch it has the wrong FormID for
@@ -2313,15 +2533,6 @@ namespace Redirect {
                     .places = {
                         {.handler = AskForEach, .length = 6,
                             .code = "0F 85 ?? ?? 00 00 48 85 C0 0F 84 ?? ?? 00 00 48 8D 75 B7"},
-                    },
-                },
-                // Community Shaders. A light that is added to an object in its editor is written with a number. Without the patch that is
-                // not the number in the plugin file.
-                {
-                    .files = {"communityshaders.dll"},
-                    .places = {
-                        {.handler = LightNumber, .length = 5,
-                            .code = "25 FF FF FF 00 89 84 24 ?? ?? 00 00 48 89 8C 24 ?? ?? 00 00 48 8B 83"},
                     },
                 },
                 // Costume Expansion Framework. It adds a record's number to the FormID of the plugin's number 0. Without the patch it has
@@ -2353,10 +2564,11 @@ namespace Redirect {
         const auto one = std::ranges::find_if(all, [&](const ModPatch& patch) { return std::ranges::contains(patch.functions, function); });
         return one == all.end() ? nullptr : &*one;
     }
-    const ModPatch* PatchFor(std::string_view file) {
-        const auto& all = Patches();
-        const auto one = std::ranges::find_if(all, [&](const ModPatch& patch) { return std::ranges::contains(patch.files, file); });
-        return one == all.end() ? nullptr : &*one;
+    std::vector<const ModPatch*> PatchesFor(std::string_view file) {
+        std::vector<const ModPatch*> those;
+        for (const ModPatch& patch : Patches())
+            if (std::ranges::contains(patch.files, file)) those.push_back(&patch);
+        return those;
     }
 
     void CorrectSites(std::span<const std::uint8_t> image, const std::string& name, std::vector<Dlls::Site>& sites) {

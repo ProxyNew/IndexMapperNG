@@ -237,7 +237,7 @@ namespace Shared {
 
     // SKSE's file begins with 'SKSE', three versions and the number of plugins. Each plugin has its id, the number of its records and their
     // length, each record its type, version and length
-    bool Map::LoadCoSave(const std::filesystem::path& path) {
+    bool Map::LoadCoSave(const std::filesystem::path& path, std::size_t longer) {
         std::ifstream file(path, std::ios::binary);
         std::uint32_t head[5]{};
         if (!file.read(reinterpret_cast<char*>(head), sizeof(head)) || std::memcmp(head, "SKSE", 4) != 0) return false;
@@ -249,7 +249,9 @@ namespace Shared {
                 continue;
             }
             std::uint32_t record[3]{};
-            if (!file.read(reinterpret_cast<char*>(record), sizeof(record)) || record[0] != kCoSave || record[2] > 1U << 28) return false;
+            if (!file.read(reinterpret_cast<char*>(record), sizeof(record)) || record[0] != kCoSave || record[2] > 1U << 28 ||
+                record[2] <= longer)
+                return false;
             std::string text(record[2], '\0');
             if (!file.read(text.data(), record[2])) return false;
             std::istringstream whole(text);
@@ -268,15 +270,17 @@ namespace Shared {
         }
         std::ranges::sort(coSaves, std::greater{});  // the newest first
         bool restored = false;
-        for (std::size_t i = 0; i < coSaves.size() && (i < 10 || !(whole || restored)); ++i) {
+        std::size_t size = whole ? Whole().size() : 0;  // a map that goes on from this one has more text
+        for (std::size_t i = 0; i < coSaves.size() && (i < 10 || !whole); ++i) {
             const auto& coSave = coSaves[i];
-            if (std::error_code none;
+            if (std::error_code none; (i < 10 || !restored) &&
                 std::filesystem::file_size(coSave.second, none) && std::ifstream(coSave.second, std::ios::binary).get() == EOF)
                 unread = true;
             Map saved;
-            if (!saved.LoadCoSave(coSave.second) || ((whole || restored) && !saved.Extends(*this))) continue;
+            if (!saved.LoadCoSave(coSave.second, size) || ((whole || restored) && !saved.Extends(*this))) continue;
             *this = std::move(saved);
             restored = true;
+            size = Whole().size();
         }
         return restored;
     }
@@ -328,7 +332,11 @@ namespace Shared {
             CloseHandle(file);
             if (!whole) return false;
         }
-        return MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+        for (int tries = 0; !MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH); ++tries) {
+            if (tries == 10) return false;
+            Sleep(100);  // another program, as a virus scanner, can have the old one open for a moment
+        }
+        return true;
     }
 
     std::string Lower(std::string text) {

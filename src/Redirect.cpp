@@ -289,8 +289,9 @@ namespace Redirect {
         void NumberInFile(Registers* at, const Hook* hook) {
             const Dlls::Site& site = hook->site;
             const std::uint32_t formID = *reinterpret_cast<const std::uint32_t*>(Address(*at, site.formID, 0));
-            const std::uint32_t mask =
+            std::uint32_t mask =
                 site.mask == 0xFF ? static_cast<std::uint32_t>(site.disp) : static_cast<std::uint32_t>(at->reg[site.mask]);
+            if (site.inverse) mask = ~mask;
             std::uint32_t number = (Engine::Shares(static_cast<std::uint8_t>(formID >> 24)) ? Engine::Original(formID) : formID) & mask;
             // The DLL takes the index of a certain plugin away and tests whether a number below 1000000h is left. For a record of another
             // plugin on that index something is left, so that the DLL does not take it for a number in this plugin
@@ -523,15 +524,17 @@ namespace Redirect {
 
     namespace {
         // Calls each with every section of a DLL that has code. The other sections need not be readable
-        void EachCodeSection(std::span<const std::uint8_t> image, const auto& each) {
+        void EachSection(std::span<const std::uint8_t> image, const DWORD kind, const auto& each) {
             const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(
                 image.data() + reinterpret_cast<const IMAGE_DOS_HEADER*>(image.data())->e_lfanew);
             const auto* section = IMAGE_FIRST_SECTION(nt);
             for (std::uint16_t i = 0; i < nt->FileHeader.NumberOfSections; ++i, ++section)
-                if (section->Characteristics & IMAGE_SCN_MEM_EXECUTE && section->VirtualAddress < image.size())
+                if (section->Characteristics & kind && section->VirtualAddress < image.size())
                     each(image.subspan(section->VirtualAddress,
                         std::min<std::size_t>(section->Misc.VirtualSize, image.size() - section->VirtualAddress)));
         }
+
+        void EachCodeSection(std::span<const std::uint8_t> image, const auto& each) { EachSection(image, IMAGE_SCN_MEM_EXECUTE, each); }
 
         // Bytes written as text. -1 for ??
         std::vector<int> Bytes(std::string_view text) {
@@ -668,13 +671,16 @@ namespace Redirect {
             }
         // By its name. These mostly keep FormIDs over time, which no use of an index shows. Another version than the known one goes on as
         // it would after a change of the load order, and the log says so
-        if (const ModPatch* patch = PatchFor(Shared::Lower(module.name)); !module.patch && patch) {
-            module.patch = patch;
-            module.places = FindPlaces(module, *patch);
-            if (module.places.empty() && patch->mustFit) {
+        if (const auto patches = PatchesFor(Shared::Lower(module.name)); !module.patch && !patches.empty()) {
+            for (const ModPatch* patch : patches) {
+                module.patch = patch;
+                module.places = FindPlaces(module, *patch);
+                if (!module.places.empty()) break;
+            }
+            if (module.places.empty() && module.patch->mustFit) {
                 module.sites.push_back({Dlls::Use::kUnknown});
                 module.sites.back().text = "reads plugins and numbers out of files in another way than the known version";
-            } else if (module.places.empty()) {
+            } else if (module.places.empty() && !module.patch->minor) {
                 SKSE::log::warn("{}: this version is not known. It may lose or mix up something when plugins share an index", module.name);
             }
         }
@@ -829,6 +835,15 @@ namespace Redirect {
         return {};
     }
 
+    // Whether a DLL uses the API: include/IndexMapperNGAPI.h puts this name into it
+    static bool AsksMap(const Module& module) {
+        bool asks = false;
+        EachSection({module.base, module.size}, IMAGE_SCN_MEM_READ, [&](const std::span<const std::uint8_t> part) {
+            asks |= std::string_view(reinterpret_cast<const char*>(part.data()), part.size()).contains("IndexMapperNG_GetAPI");
+        });
+        return asks;
+    }
+
     std::string Prepare(const std::vector<std::string>& trust, bool share) {
         if (std::string problem = FillModules(); !problem.empty()) return problem;
 #ifdef INDEXMAPPER_VERIFY
@@ -857,6 +872,14 @@ namespace Redirect {
                 const std::string name = Shared::Lower(module.name);
                 const bool trusted = Trusted(name, trust);
                 if (trusted || !share) continue;
+                // It asks the map for what its author knows about. A new build of a DLL that has a patch here has other code, and must not
+                // stop the game because its author did what docs/API.md asks for. That goes for mustFit too: what the patch did is the
+                // author's then
+                if (AsksMap(module)) {
+                    SKSE::log::warn("{}+{:X}: {}. The game goes on, because this mod uses the API of Index Mapper NG", module.name, site.at,
+                        site.text);
+                    continue;
+                }
                 SKSE::log::error("{}+{:X} (function {:08X}) uses a plugin's index in an unknown way: {}", module.name, site.at,
                     site.function, site.text);
                 if (!problem.contains(module.name)) problem += (problem.empty() ? "" : ", ") + module.name;
@@ -912,6 +935,10 @@ namespace Redirect {
             const auto has = [&](const auto& bytes) { return !std::ranges::search(code, bytes).empty(); };
             if (has(std::array<std::uint8_t, 5>{0x42, 0x80, 0x3C, 0x06, 0})) hook.nameRegister = rsi;  // cmp byte ptr [rsi+r8], 0
             if (has(std::array<std::uint8_t, 4>{0x80, 0x3C, 0x28, 0})) hook.nameRegister = rbp;        // cmp byte ptr [rax+rbp], 0
+            if (has(std::array<std::uint8_t, 4>{0x41, 0x38, 0x34, 0x11}) || has(std::array<std::uint8_t, 4>{0x43, 0x38, 0x34, 0x01})) {
+                hook.nameRegister = r9;  // cmp byte ptr [r9+rdx], sil, or [r9+r8]
+                hook.sumRegister = rbp;
+            }
             if (!REL::Module::IsVR()) return;
             if (has(std::array<std::uint8_t, 5>{0x41, 0x80, 0x3C, 0x11, 0})) {  // cmp byte ptr [r9+rdx], 0
                 hook.nameRegister = r9;

@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstring>
 #include <functional>
+#include <immintrin.h>
 #include <vector>
 
 // The parts of the game's TESFile that are used: name at 58h, flags at 438h, index at 478h, slot at 47Ah
@@ -475,6 +476,20 @@ __declspec(noinline) File* Light(char* d, const char* name) {
     return nullptr;
 }
 CASE uint32_t LightNumber(char* d, const char* name, uint32_t id) { return Light(d, name) ? id & 0xFFF : id & 0xFFFFFF; }
+
+// A record's number without its plugin's index, as compilers write it with /arch:AVX2: andn
+CASE uint32_t LocalNumber(const File* f, const uint32_t* id) {
+    sink = 24;
+    uint32_t index = uint32_t(f->index) << 24;
+    if (f->flags & 0x200) index += uint32_t(f->slot) << 12;
+    return _andn_u32(index, *id);
+}
+
+// Whether two records are of one plugin, as Clang writes it: a ^ b < 1000000h
+CASE bool OfOnePlugin(const uint32_t* a, const uint32_t* b) {
+    sink = 25;
+    return (a[5] ^ b[5]) < 0x1000000;  // at 14h in a form
+}
 
 // The first digits of a FormID, as a name for its plugin
 CASE uint32_t Base(uint32_t id) {

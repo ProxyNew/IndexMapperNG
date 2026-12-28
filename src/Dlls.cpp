@@ -189,7 +189,7 @@ namespace Dlls {
                     if (!part.start || part.end > data.size() || part.start >= part.end) continue;
                     part.root = part.start;
                     std::uint32_t unwind = Get<std::uint32_t>(at + 8);
-                    for (int depth = 0; depth < 32 && unwind + 4 < data.size() && data_[unwind] >> 3 & 4;
+                    for (int depth = 0; depth < 32 && unwind + std::size_t{4} < data.size() && data_[unwind] >> 3 & 4;
                          ++depth) {  // chained: this is a part of another function
                         const std::uint32_t chain = unwind + 4 + (data_[unwind + 2] + 1U & ~1U) * 2;
                         if (chain + 12 > data.size()) break;
@@ -392,7 +392,24 @@ namespace Dlls {
                 leadsTo_ = std::move(before);
                 for (const auto& [caller, called] : callers)
                     if (caller != root && (depth == 4 || IsUsed(caller, depth + 1))) return true;
-                return IsExportedOrTaken(root);
+                return IsExportedOrTaken(root) || IsCatchBlock(root);
+            }
+            // Whether a function is a catch block. Only the tables for exceptions name it, by its 32-bit address. It begins with
+            // mov [rsp + 10h], rdx, and makes rbp of rdx
+            bool IsCatchBlock(std::uint32_t root) const {
+                bool frame = false;
+                std::uint32_t at = root;
+                for (int i = 0; i < 24 && at + std::size_t{16} < data_.size(); ++i) {
+                    ZydisDecodedInstruction in;
+                    std::array<ZydisDecodedOperand, ZYDIS_MAX_OPERAND_COUNT> op;
+                    if (!ZYAN_SUCCESS(ZydisDecoderDecodeFull(&decoder_, data_.data() + at, 16, &in, op.data()))) return false;
+                    if (!i && Get<std::uint32_t>(at) != 0x24548948) return false;
+                    if (in.operand_count > 1 && IsRegister(op[0], kRbp) && Writes(op[0]) && in.mnemonic != ZYDIS_MNEMONIC_PUSH)
+                        frame = (IsMemory(op[1]) ? RegisterNumber(op[1].mem.base) : IsRegister(op[1]) ? RegisterNumber(op[1]) : -1) == kRdx;
+                    if (frame) return true;
+                    at += in.length;
+                }
+                return false;
             }
             // Whether a function is exported or its address is somewhere: then it may be called from code that is not known here
             bool IsExportedOrTaken(std::uint32_t root) const {
@@ -505,7 +522,17 @@ namespace Dlls {
             std::uint32_t CheckSum() const {
                 std::uint32_t sum = 0x811C9DC5;
                 const auto add = [&](std::uint32_t part) { sum = (sum ^ part) * 0x01000193; };
+                // The tables of a switch are behind the code, and instructions have their addresses
+                const auto isTable = [&](const ZydisDecodedOperand& op) {
+                    return IsMemory(op) && op.mem.index != ZYDIS_REGISTER_NONE && op.mem.disp.value > code_.front().at &&
+                           op.mem.disp.value < code_.front().at + 0x100000;
+                };
+                std::int64_t end = code_.empty() ? 0 : code_.back().at + 1;
+                for (const Code& code : code_)
+                    for (const auto& op : VisibleOperands(code))
+                        if (isTable(op) && op.mem.disp.value > code.at) end = std::min(end, op.mem.disp.value);
                 for (const Code& code : code_) {
+                    if (code.at >= end) continue;
                     add(code.in.mnemonic);
                     add(code.in.length);
                     for (const auto& op : VisibleOperands(code))
@@ -516,7 +543,7 @@ namespace Dlls {
                         else if (IsMemory(op) && op.mem.base != ZYDIS_REGISTER_RIP) {
                             add(op.mem.base);
                             add(op.mem.index);
-                            add(static_cast<std::uint32_t>(op.mem.disp.value));
+                            if (!isTable(op)) add(static_cast<std::uint32_t>(op.mem.disp.value));
                         }
                 }
                 return sum;
@@ -773,6 +800,7 @@ namespace Dlls {
             void LocateEarlier(std::size_t i, std::int64_t id, Site& site) const {
                 for (std::size_t at = i; at-- > 0;)
                     if (const std::uint8_t length = MovableLength(at); length && at + 1 <= i && code_[at].at + length <= code_[i].at &&
+                                                                         !HasListOffset(at, length) &&
                                                                        (site.formID = Locate(at, id)) && !CanBypass(at, i)) {
                         const auto rise = StackRise(at, i);
                         if (!rise) continue;
@@ -782,6 +810,13 @@ namespace Dlls {
                         return;
                     }
                 site.formID = {};
+            }
+            // Whether these bytes read the list of plugins. That place is changed itself
+            bool HasListOffset(std::size_t at, std::uint8_t length) const {
+                for (std::size_t k = at; k < code_.size() && code_[k].at < code_[at].at + length; ++k)
+                    for (const auto& op : VisibleOperands(code_[k]))
+                        if (IsMemory(op) && op.mem.disp.value >= 0xD60 && op.mem.disp.value <= 0xD98) return true;
+                return false;
             }
             // Whether there is a way to an instruction that does not go through `without`: from the function's start, or from
             // behind the instruction `from`
@@ -874,8 +909,10 @@ namespace Dlls {
                     if (MayJump(code) || IsReturn(code) || (IsCall(code) && IsVolatile(reg)) || Mentions(code, reg)) return;
                 }
             }
-            // Whether instruction i can run again while the value id is still the one from before. id 0: whether it can run again at all
-            bool RunsAgain(std::size_t i, std::int64_t id) const {
+            // Whether instruction i can run again while the value id is still the one from before. id 0: whether it can run again at all.
+            // to: whether that instruction can run after i then, instead
+            bool RunsAgain(std::size_t i, std::int64_t id, std::size_t to = static_cast<std::size_t>(-1)) const {
+                if (to >= code_.size()) to = i;
                 const auto made = at_.find(static_cast<std::uint32_t>(id - kMade));
                 const bool known = id >= kMade && id < 1LL << 32 && made != at_.end();
                 std::vector<bool> seen(code_.size());
@@ -883,7 +920,7 @@ namespace Dlls {
                 for (bool first = true; !todo.empty(); first = false) {
                     const std::size_t k = todo.back();
                     todo.pop_back();
-                    if (k == i && !first) return true;
+                    if (k == to && !first) return true;
                     if (seen[k] || (known && made->second == k)) continue;  // where the value comes from: from there on it is a new one
                     seen[k] = true;
                     AddNext(k, todo);
@@ -1161,6 +1198,11 @@ namespace Dlls {
                         continue;
                     }
                     const bool leads = IsCall(code) || MayJump(code) || IsReturn(code);
+                    // A call or a jump through a table, with an index as the place in it
+                    const auto through = [&](const auto& op) {
+                        return IsMemory(op) && (Holders::In(has.index | has.high, op.mem.base) || Holders::In(has.index | has.high, op.mem.index));
+                    };
+                    if (leads && std::ranges::any_of(Operands(code), through)) return &code;
                     if (leads ? EscapesByCall(code, *state, has, allowed, RegisterNumber(load.op[0]))
                               : EscapesInto(i, *state, has, allowed))
                         return &code;
@@ -1400,6 +1442,10 @@ namespace Dlls {
                     return false;
                 }
                 if (any({ZYDIS_MNEMONIC_CDQE, ZYDIS_MNEMONIC_CWDE, ZYDIS_MNEMONIC_NOT})) return false;
+                if (mnemonic == ZYDIS_MNEMONIC_ANDN && has.HasHigh(code.op[1], state)) {
+                    put(false, false);
+                    return false;
+                }
                 if (any({ZYDIS_MNEMONIC_XOR, ZYDIS_MNEMONIC_SUB, ZYDIS_MNEMONIC_SBB}) && same) {
                     put(false, false);
                     return false;
@@ -1412,6 +1458,10 @@ namespace Dlls {
                 if (any({ZYDIS_MNEMONIC_OR, ZYDIS_MNEMONIC_ADD}) && (has.HasHigh(to, state) || has.HasHigh(from, state))) {
                     put(false, false);  // it is a FormID now
                     return !Holders::Bit(to);
+                }
+                if (mnemonic == ZYDIS_MNEMONIC_BTS && has.HasHigh(to, state)) {
+                    put(false, false);
+                    return false;
                 }
                 const bool constant = two && ValueOf(code, from, state).kind == Value::kConstant;
                 if (any({ZYDIS_MNEMONIC_AND, ZYDIS_MNEMONIC_OR, ZYDIS_MNEMONIC_ADD, ZYDIS_MNEMONIC_SUB}) && constant && has.Has(to, state))
@@ -1551,21 +1601,25 @@ namespace Dlls {
             // Runs through the function on all ways until nothing new is found out. States are kept where jumps come in, and at the start
             void FollowAllWays(std::uint32_t root) {
                 jumped_.resize(code_.size());
+                start_ = at_.contains(root) ? at_[root] : 0;
+                std::vector<bool> alone(code_.size());  // only one way leads there: what was known before is out of date then
                 for (const Code& code : code_)
                     if (MayJump(code))
-                        for (const std::size_t to : JumpsTo(code)) jumped_[to] = true;
+                        for (const std::size_t to : JumpsTo(code)) {
+                            alone[to] = !jumped_[to] && to && to != start_ && (IsJump(code_[to - 1]) || IsReturn(code_[to - 1]));
+                            jumped_[to] = true;
+                        }
                 std::set<std::size_t> todo;
                 const auto go = [&](std::size_t to, const State& state) {
-                    if (!states_[to])
+                    if (!states_[to] || (alone[to] && *states_[to] != state))
                         states_[to] = state;
-                    else if (!Merge(*states_[to], state, to))
+                    else if (alone[to] || !Merge(*states_[to], state, to))
                         return;
                     todo.insert(to);
                 };
                 State start;
                 for (int reg = 0; reg < 16; ++reg) start.regs[reg] = {Value::kOpaque, reg};
                 start.regs[kRsp] = {Value::kStack, 0};
-                start_ = at_.contains(root) ? at_[root] : 0;
                 go(start_, start);
                 std::size_t steps = 0;
                 while (!todo.empty() && steps < 2000000) {
@@ -1633,9 +1687,14 @@ namespace Dlls {
                 // An index, and a constant that says that there is no plugin. Or two indexes, and it is not known whose it is
                 const auto several = [](const Value& one) { return one.kind == Value::kOneOfSeveral; };
                 const auto index = [](const Value& one) { return one.kind == Value::kIndex; };
+                if (several(value) && index(with) && value.id != with.id) mixed_.emplace(value.id, with.id);
+                if (several(with) && index(value) && value.id != with.id) mixed_.emplace(with.id, value.id);
                 if ((index(value) && constant(with)) || (several(value) && (index(with) || constant(with)))) return value;
                 if ((index(with) && constant(value)) || (several(with) && (index(value) || constant(value)))) return with;
-                if (index(value) && index(with)) return Value{Value::kOneOfSeveral, std::min(value.id, with.id)};
+                if (index(value) && index(with)) {
+                    if (value.id != with.id) mixed_.emplace(std::min(value.id, with.id), std::max(value.id, with.id));
+                    return Value{Value::kOneOfSeveral, std::min(value.id, with.id)};
+                }
                 if (value.kind == Value::kIndexHigh && with.kind == Value::kIndexHigh) {
                     // Marked, so that only putting it together with a number counts, and not what is left in a register by chance
                     const auto one = static_cast<std::uint32_t>(value.id), other = static_cast<std::uint32_t>(with.id);
@@ -1711,7 +1770,8 @@ namespace Dlls {
                     const int reg = RegisterNumber(op);
                     if (reg < 0) return;
                     // The rest of the register stays as it was, so the whole is something new
-                    if (op.size < 32 && value.kind != Value::kFirstByte && value.kind != Value::kIndex && value.kind != Value::kIndexPlus &&
+                    if (op.size < 32 && value.kind != Value::kFirstByte && value.kind != Value::kIndex &&
+                        value.kind != Value::kIndexPlus && value.kind != Value::kOneOfSeveral &&
                         !IsFromCaller(value))
                         value = Fresh(code.at);
                     state.regs[reg] = IsHighByte(op.reg.value) ? Fresh(code.at) : value;
@@ -1753,7 +1813,8 @@ namespace Dlls {
                 case ZYDIS_MNEMONIC_MOVSXD: {
                     Value value = ValueOf(code, op[1], state);
                     if (op[1].size < 32 && value.kind != Value::kFirstByte && value.kind != Value::kIndex &&
-                        value.kind != Value::kIndexPlus && value.kind != Value::kSlot && !IsFromCaller(value))
+                        value.kind != Value::kIndexPlus && value.kind != Value::kSlot && value.kind != Value::kOneOfSeveral &&
+                        !IsFromCaller(value))
                         value = Fresh(code.at);
                     if (op[0].size == 64 && value.kind == Value::kNone) value = Fresh(code.at);
                     return write(value);
@@ -1787,6 +1848,7 @@ namespace Dlls {
                         return value.kind == from && by == Value{Value::kConstant, bits};
                     };
                     if (shifted(Value::kIndex, 0x18)) return write({Value::kIndexHigh, value.id});
+                    if (shifted(Value::kOneOfSeveral, 0x18)) return write({Value::kIndexHigh, value.id | kEither});
                     if (shifted(Value::kIndex, 0x10)) return write({Value::kIndexSort, value.id});
                     if (shifted(Value::kIndex, 0xC)) return write({Value::kIndexMid, value.id});
                     if (shifted(Value::kIndexMid, 0xC)) return write({Value::kIndexHigh, value.id});
@@ -1794,6 +1856,10 @@ namespace Dlls {
                     return write(Fresh(code.at));
                 }
                 case ZYDIS_MNEMONIC_AND: return write(Masked(code, two()));
+                case ZYDIS_MNEMONIC_ANDN:
+                    if (ValueOf(code, op[1], state).kind == Value::kIndexHigh && ValueOf(code, op[2], state).kind == Value::kOpaque)
+                        return write({Value::kLowPart, ValueOf(code, op[2], state).id});
+                    break;
                 case ZYDIS_MNEMONIC_NOT:  // not (index << 18h) is the mask for a number of this plugin
                     return write(ValueOf(code, op[0], state).kind == Value::kIndexHigh ? Value{Value::kConstant, 0xFFFFFF}
                                                                                        : Fresh(code.at));
@@ -2014,6 +2080,7 @@ namespace Dlls {
 
             // For number: the sums
             std::vector<std::size_t> sums{};  // the instructions that put it together with a number
+            std::int64_t sumNumber = -1;      // the value of the number in the last of them
             std::vector<Site> joins{};        // those that can be replaced
             bool joinMissed = false;          // there is one that cannot
             std::int64_t lostNumber = -1;     // the value of the number there
@@ -2075,6 +2142,7 @@ namespace Dlls {
             // Reads whose index is put together with a number by the site of another read, see PairMixedReads
             std::set<std::uint32_t> second{};
             std::optional<bool> pluginName{};  // see HasPluginName
+            static constexpr const char* kNear = "the list of plugins, near the first byte of a FormID";
 
             void Run() {
                 FindReads();
@@ -2151,7 +2219,7 @@ namespace Dlls {
                 return std::ranges::any_of(Near(i, 40, 40), [&](const Code& code) {
                     const std::string text = TextOf(code);
                     if (text.contains('#')) return false;  // a colour
-                    return std::ranges::any_of(std::array{"03X}", "03x}", "06X}", "06x}", "%03X", "%03x", "%06X", "%06x"},
+                    return std::ranges::any_of(std::array{"03X}", "03x}", "06X}", "06x}", "%03X", "%03x", "%06X", "%06x", "X}~{", "x}~{"},
                                                [&](const char* digits) { return text.contains(digits); });
                 });
             }
@@ -2182,7 +2250,7 @@ namespace Dlls {
                         const bool address = code.in.mnemonic == ZYDIS_MNEMONIC_LEA;
                         const int base = RegisterNumber(op.mem.base);
                         const bool list = op.mem.disp.value == ListOffsets()[kFullList] || op.mem.disp.value == ListOffsets()[kLightList];
-                        if (list && op.size == 64 && !address && base >= 0 && base != kRsp && !flow.StateBefore(i)) {
+                        if (list && op.size == 64 && !address && Reads(op) && base >= 0 && base != kRsp && !flow.StateBefore(i)) {
                             found.sites.push_back(Unknown(code.at, code.in.length, "a list of plugins, in code that nothing leads to"));
                             found.sites.back().function = flow.CheckSum();
                         }
@@ -2205,7 +2273,8 @@ namespace Dlls {
             // Whether what has something at 478h is no plugin's TESFile
             bool IsOtherObject(std::size_t i, const ZydisDecodedOperand& op, const State* state) const {
                 const int base = RegisterNumber(op.mem.base);
-                if (base < 0 || base == kRsp) return true;
+                // The last: the stack of the function with the try
+                if (base < 0 || base == kRsp || (base == kRbp && image.IsCatchBlock(root))) return true;
                 if (state && state->regs[base].kind == Value::kStack) return true;
                 // An object of the DLL's own, whose address the function called right before returns
                 for (std::size_t before = i; base == kRax && before-- > (i > 3 ? i - 3 : 0);) {
@@ -2224,6 +2293,29 @@ namespace Dlls {
                            });
                 };
                 if (std::ranges::any_of(Near(i, 4, 5), beside)) return true;
+                // Something is done with the bytes at 479h or 47Ch, which a TESFile does not use
+                const auto unused = [&](const Code& one) {
+                    return std::ranges::any_of(one.op, [&](const ZydisDecodedOperand& other) {
+                        return IsMemory(other) && one.in.mnemonic != ZYDIS_MNEMONIC_LEA && other.mem.base == op.mem.base &&
+                               other.mem.index == ZYDIS_REGISTER_NONE &&
+                               ((other.mem.disp.value == kIndexOffset + 1 && other.size == 8) || other.mem.disp.value == kIndexOffset + 4);
+                    });
+                };
+                if (std::ranges::any_of(Near(i, 4, 5), unused)) return true;
+                // It begins with a std::mutex: locking that compares the count of its owner's locks
+                const auto locks = [&](const Code& one) {
+                    const ZydisDecodedOperand& count = one.op[0];
+                    return one.in.mnemonic == ZYDIS_MNEMONIC_CMP && IsMemory(count) && count.mem.base == op.mem.base &&
+                           count.mem.index == ZYDIS_REGISTER_NONE && count.mem.disp.value == 0x4C && IsConstant(one.op[1], 0x7FFFFFFF);
+                };
+                if (std::ranges::any_of(Near(i, 10, 0), locks)) return true;
+                // That byte of it is written nearby: no DLL changes an index
+                const auto written = [&](const Code& one) {
+                    const ZydisDecodedOperand& to = one.op[0];
+                    return IsMemory(to) && Writes(to) && to.size == 8 && to.mem.base == op.mem.base &&
+                           to.mem.index == ZYDIS_REGISTER_NONE && to.mem.disp.value == kIndexOffset;
+                };
+                if (std::ranges::any_of(Near(i, 4, 8), written)) return true;
                 // The function's own part of the stack, whose address is put into rbp at the start and stays there
                 const auto sets = [](const Code& one) {
                     return one.in.mnemonic == ZYDIS_MNEMONIC_LEA && RegisterNumber(one.op[0]) == kRbp &&
@@ -2438,8 +2530,12 @@ namespace Dlls {
                 };
                 std::size_t use = i;  // the instruction that takes the entry
                 const int index = flow.IndexRegister(i, list, &use);
-                if (index >= 0 && state.regs[index].kind == Value::kFirstByte) {
-                    const std::int64_t formID = state.regs[index].id;
+                const State* later = index >= 0 ? flow.StateBefore(use) : nullptr;  // it may be ready only after the list is read
+                const Value byte = index >= 0 && state.regs[index].kind == Value::kFirstByte ? state.regs[index]
+                                   : later                                                   ? later->regs[index]
+                                                                                             : Value{};
+                if (byte.kind == Value::kFirstByte) {
+                    const std::int64_t formID = byte.id;
                     plugins.insert(formID);
                     site.position = static_cast<std::uint8_t>(index);
                     site.formID = flow.Locate(i, formID);
@@ -2448,8 +2544,16 @@ namespace Dlls {
                     site.use = Use::kPosition;
                     if (!site.formID || !site.length) SetUnknown(site, "a place in the list of plugins, from a FormID that is not at hand");
                 } else {
-                    if (index < 0 && std::ranges::any_of(state.regs, [](const Value& value) { return value.kind == Value::kFirstByte; }))
-                        SetUnknown(site, "the list of plugins, near the first byte of a FormID");
+                    // Finish decides: a loop that compares the index of each plugin with the byte is understood where it compares
+                    // Not a std::unordered_map's mask, whose buckets are 18h before it: the byte is a part of the key's hash there
+                    const auto buckets = [&](const Code& one) {
+                        const ZydisDecodedOperand& from = one.op[1];
+                        return IsMove(one) && IsMemory(from) && from.mem.base == all[i].op[1].mem.base &&
+                               from.mem.disp.value == ListOffsets()[kFullList] - 0x18;
+                    };
+                    if (index < 0 && std::ranges::none_of(Near(i, 0, 12), buckets) &&
+                        std::ranges::any_of(state.regs, [](const Value& value) { return value.kind == Value::kFirstByte; }))
+                        site.text = kNear;
                     if (const int reg = flow.ArgumentForPlace(i, list)) {
                         asked = true;
                         found.placeTakers[root] = reg;
@@ -2473,7 +2577,7 @@ namespace Dlls {
                 if (site.use == Use::kPosition)
                     if (const Code* other = flow.FindOtherUse(i + 1, use, list, index))
                         SetUnknown(site, "a list of plugins that is used at another place too: " + image.Text(*other));
-                if (site.use != Use::kList) found.sites.push_back(site);
+                if (site.use != Use::kList || site.text == kNear) found.sites.push_back(site);
             }
 
             // ---- For each instruction: FormIDs
@@ -2520,6 +2624,21 @@ namespace Dlls {
             // A number is taken out of a FormID: and reg, FFFFFFh or FFFh, or with a register that has the mask
             void NoteNumber(const Here& here) {
                 const auto& [i, code, state] = here;
+                // andn number, index << 18h, FormID
+                if (code.in.mnemonic == ZYDIS_MNEMONIC_ANDN && code.op[0].size == 32 && IsRegister(code.op[1])) {
+                    const Value id = flow.ValueOf(code, code.op[2], state);
+                    if (flow.ValueOf(code, code.op[1], state).kind != Value::kIndexHigh || id.kind != Value::kOpaque) return;
+                    Site site{Use::kOriginal, code.at};
+                    flow.FindRoom(i, site, true);
+                    site.skip = code.in.length;
+                    site.to = RegisterOf(code.op[0]);
+                    site.formID = IsMemory(code.op[2]) ? InMemory(code.op[2]) : InRegister(RegisterNumber(code.op[2]));
+                    site.mask = RegisterOf(code.op[1]);
+                    site.inverse = true;
+                    if (!site.length) SetUnknown(site, "takes a record's number out of its FormID: " + image.Text(code));
+                    lows.emplace(i, std::pair(id.id, site));
+                    return;
+                }
                 if (code.in.mnemonic != ZYDIS_MNEMONIC_AND || !IsRegister(code.op[0]) || code.op[0].size != 32) return;
                 const std::array<Value, 2> value{flow.ValueOf(code, code.op[0], state), flow.ValueOf(code, code.op[1], state)};
                 const Value six{Value::kConstant, 0xFFFFFF}, three{Value::kConstant, 0xFFF};
@@ -2661,6 +2780,7 @@ namespace Dlls {
                 else if (site.formID = flow.StackPlace(i, number); site.formID && !Writes(number))
                     site.sumLength = code.in.length;
                 read.sums.push_back(i);
+                read.sumNumber = with.kind == Value::kNone ? -1 : with.id;
                 AddJoinSite(here, read, site);
                 if (!site.file) read.lostNumber = with.id;
                 if (with.kind == Value::kNone) return;  // one of several numbers: there is no place where it is at hand earlier
@@ -2736,6 +2856,13 @@ namespace Dlls {
 
             void NoteUses(const Here& here) {
                 const auto& [i, code, state] = here;
+                if (code.in.mnemonic == ZYDIS_MNEMONIC_BTS && IsRegister(code.op[0]) && IsConstant(code.op[1]) && code.op[1].imm.value.u < 24)
+                    if (const Value value = flow.ValueOf(code, code.op[0], state); value.kind == Value::kIndexHigh)
+                        if (IndexRead* read = ReadOf(value)) {
+                            read->number = true;
+                            read->either |= flow.IsEitherIndex(value.id);
+                            AddFixedJoin(here, *read, RegisterNumber(code.op[0]));
+                        }
                 const auto mnemonic = code.in.mnemonic;
                 const bool adds = mnemonic == ZYDIS_MNEMONIC_OR || mnemonic == ZYDIS_MNEMONIC_ADD;
                 for (std::size_t k = 0; k < VisibleOperands(code).size(); ++k) {
@@ -2757,11 +2884,15 @@ namespace Dlls {
                         if (with.kind == Value::kOpaque || with.kind == Value::kLowPart || with.kind == Value::kNone)
                             AddJoin(here, *read, k, number, with);
                     }
-                    if (value.kind == Value::kIndexHigh && mnemonic == ZYDIS_MNEMONIC_NOT) read->makesMask = true;
+                    if (value.kind == Value::kIndexHigh &&
+                        (mnemonic == ZYDIS_MNEMONIC_NOT || (mnemonic == ZYDIS_MNEMONIC_ANDN && k == 1)))
+                        read->makesMask = true;
                     if (value.kind == Value::kIndexMid && mnemonic == ZYDIS_MNEMONIC_SHL) read->secondShift = true;
                     if (value.kind == Value::kOneOfSeveral && Reads(op)) {
                         const bool stored = IsMove(code) && k == 1 && IsMemory(code.op[0]) && RegisterNumber(code.op[0].mem.base) != kRsp;
-                        if (mnemonic == ZYDIS_MNEMONIC_SHL || stored)
+                        if (IsShiftLeft(code, 0x18))
+                            read->highShift = read->number = true;
+                        else if (mnemonic == ZYDIS_MNEMONIC_SHL || stored)
                             read->problem = "one of several plugins' indexes: " + image.Text(code);
                     }
                     if (value.kind == Value::kIndex && Reads(op)) NoteIndexUse(here, *read, k);
@@ -2992,16 +3123,42 @@ namespace Dlls {
                 return false;
             }
 
+            // Two reads of different plugins' indexes meet before one sum with a number that is at hand at both reads: it is changed there
+            bool ChangeNumberAtReads(IndexRead& read, IndexRead& also) const {
+                if (read.sums.size() != 1 || read.sumNumber < 0 || !(also.sums.empty() || also.sums == read.sums)) return false;
+                // One read on the way to the other: the number would be changed twice, or by the map of a plugin whose index is not used
+                if (flow.RunsAgain(read.i, read.sumNumber, also.i) || flow.RunsAgain(also.i, read.sumNumber, read.i)) return false;
+                // A third read that meets them: it would stay as it is
+                const std::int64_t at = all[read.i].at, with = all[also.i].at;
+                for (const auto& [a, b] : flow.MixedIndexes())
+                    if ((a == at || a == with || b == at || b == with) && !(a == at && b == with) && !(a == with && b == at))
+                        return false;
+                // A sum of its own, as with a constant: its site would be lost
+                if (read.joins.size() + read.joinMissed != 1 || (also.sums.empty() && (!also.joins.empty() || also.joinMissed))) return false;
+                for (IndexRead* one : {&read, &also})
+                    if (flow.RunsAgain(one->i, read.sumNumber) || flow.LocateAll(one->i, read.sumNumber).empty()) return false;
+                for (IndexRead* one : {&read, &also}) {
+                    const std::vector<Place> places = flow.LocateAll(one->i, read.sumNumber);
+                    one->site.formID = places[0];
+                    one->site.copies24.assign(places.begin() + 1, places.end());
+                    one->joins.clear();
+                    one->joinMissed = one->number = true;
+                    one->sums = read.sums;
+                }
+                return true;
+            }
             // Two reads whose indexes meet before the sum with a number: the sum does not know which one it has. One site for it is enough
             // when the plugin is in the same register for both. Then the other read needs nothing
             void PairMixedReads() {
                 for (const auto& [one, other] : flow.MixedIndexes())
                     for (const auto& [at, with] : {std::pair{one, other}, std::pair{other, one}}) {
                         IndexRead *read = ReadOf({Value::kIndex, at}), *also = ReadOf({Value::kIndex, with});
-                        if (!read || !also || !read->either || read->joins.empty()) continue;
+                        if (!read || !also || !read->either || (read->joins.empty() && !read->joinMissed)) continue;
                         const bool earlier = std::ranges::any_of(read->joins, [](const Site& join) { return join.before != 0; });
-                        if (earlier || read->plugin < 0 || read->plugin != also->plugin)
-                            read->problem = also->problem = "one of two plugins' indexes, put together with a number";
+                        if (earlier || read->plugin < 0 || read->plugin != also->plugin) {
+                            if (!ChangeNumberAtReads(*read, *also))
+                                read->problem = also->problem = "one of two plugins' indexes, put together with a number";
+                        }
                         else if (also->joins.empty() && !read->joinMissed)
                             second.insert(static_cast<std::uint32_t>(with));
                     }
@@ -3148,6 +3305,10 @@ namespace Dlls {
                     !has([](const Site& site) { return site.use == Use::kShown && site.byte; }) && std::ranges::none_of(all, countsBytes))
                     for (Site& site : own)
                         if (site.use == Use::kShown) site.whole = true;
+                const bool nearByte = has([](const Site& site) { return site.use == Use::kList && site.text == kNear; });
+                if (nearByte && std::ranges::none_of(reads, [](const auto& one) { return one.second.owner; }))
+                    for (Site& site : own)
+                        if (site.use == Use::kList && site.text == kNear) SetUnknown(site, kNear);
                 // The new code keeps 256-bit registers where a function has them, but no longer ones
                 const auto uses = [&](ZydisRegisterClass wanted) {
                     return std::ranges::any_of(all, [&](const Code& code) {
@@ -3162,7 +3323,8 @@ namespace Dlls {
                     if (longer && Changes(site)) SetUnknown(site, "in a function with 512 bit registers");
                 }
                 if (!flow.IsComplete()) found.sites.push_back(Unknown(root, 0, "too long to follow"));
-                if (std::ranges::any_of(Own(), [](const Site& site) { return site.use == Use::kUnknown; }))
+                // nearByte: understood, but a patch for the function comes first (RaceMenu 0.5.0)
+                if (nearByte || std::ranges::any_of(Own(), [](const Site& site) { return site.use == Use::kUnknown; }))
                     for (Site& site : found.sites | std::views::drop(begin)) site.function = flow.CheckSum();
             }
         };
@@ -3282,6 +3444,7 @@ namespace Dlls {
                 image.FunctionsWithNumber(0xFFFFFF, more);
                 image.FunctionsWithNumber(0xFFF, more);
                 image.FunctionsWithNumber(0xFF000000, more);
+                image.FunctionsWithNumber(0x1000000, more);  // two FormIDs are compared: a ^ b < 1000000h
                 image.FunctionsWithFirstByte(more);
                 for (const std::uint32_t root : roots) Examine(image, root, found);
                 for (const std::uint32_t root : more)
@@ -3711,9 +3874,9 @@ namespace Dlls {
             {.function = 0xBE6ECFFA, .dll = "jcontainersvr", .does = "a plugin's index for a FormID from a name and a number, NG"},
             {.function = 0x5B7F0BD6, .dll = "immersiveequipmentdisplays", .does = "its table of plugins"},
             {.function = 0xCDF9D185, .dll = "additemmenuse", .does = "its list of plugins, with tags"},
-            {.function = 0x54D8840C, .dll = "additemmenuse", .does = "its list of plugins, with tags"},
-            {.function = 0x795C56DA, .dll = "additemmenuse", .does = "its list of plugins, with tags"},
-            {.function = 0x25989BAB, .dll = "additemmenuse", .does = "a kind of item"},
+            {.function = 0x3AEA6805, .dll = "additemmenuse", .does = "its list of plugins, with tags"},
+            {.function = 0xB371E02C, .dll = "additemmenuse", .does = "its list of plugins, with tags"},
+            {.function = 0x6451E266, .dll = "additemmenuse", .does = "a kind of item"},
             {.function = 0x4C7AA3E3, .dll = "skee64", .does = "finds a record's plugin, 0.5.0"},
             {.function = 0x6D7AB388, .dll = "skee64", .does = "a record's plugin and number, 0.5.0"},
             {.function = kSexLab, .dll = "sexlabutil", .does = "which index a plugin had in a co-save; what asks for it is replaced"},
@@ -3765,6 +3928,11 @@ namespace Dlls {
             {.function = 0x616CA2FD, .dll = "simplebleedoutko", .does = "its own plugin, with numbers in its code, and the index as text"},
             {.function = 0x79656B94, .dll = "dovastash", .does = "its table of plugins"},
             {.function = 0x8424AAAD, .dll = "dovastash", .does = "a line for its log"},
+            {.function = 0x262CC3D6, .dll = "qui", .does = "its table of plugins, 0.4.1"},
+            {.function = 0x08ACC9DD, .dll = "qui", .does = "its table of plugins, 0.4.1"},
+            {.function = 0x1EE29264, .dll = "ssedisplaytweaks", .does = "its table of plugins, 0.5.26"},
+            {.function = 0xC1DB9F2E, .dll = "communityshaders", .does = "a FormID out of its settings"},
+            {.function = 0xA1AD18C4, .dll = "communityshaders", .does = "a FormID out of its settings"},
             {.function = 0x18B5FAB6, .dll = "qui", .does = "its table of plugins"},
             {.function = 0xA7A6F057, .dll = "qui", .does = "its table of plugins"},
             {.function = 0x793C554F, .dll = "roadsbetween", .does = "its tables of plugins"},
@@ -3783,12 +3951,16 @@ namespace Dlls {
             {.function = 0x11B12CD2, .dll = "homesweethomeng", .does = "the name of a record's plugin"},
             {.function = 0xB439E062, .dll = "gourmetautopatch", .does = "which of its plugins loads later"},
             {.function = 0x7704EBC0, .dll = "intelengine", .does = "its table of plugins"},
-            {.function = 0x0661A228, .dll = "intelengine", .does = "a part of its own"},
-            {.function = 0x3190973D, .dll = "intelengine", .does = "a part of its own"},
+            {.function = 0x6176D203, .dll = "intelengine", .does = "a part of its own"},
+            {.function = 0xEEDFCE9D, .dll = "intelengine", .does = "FormIDs of its own plugin that it names by number, 4.3.0"},
+            {.function = 0x80065261, .dll = "intelengine", .does = "a part of its own, 4.3.0"},
             {.function = 0xC26A1A20, .dll = "intelengine", .does = "FormIDs of its own plugin that it names by number"},
             {.function = 0xE21CF7BD, .dll = "intelengine", .does = "FormIDs of its own plugin that it names by number"},
             {.function = 0x7CCBCBDF, .dll = "cinemaengine", .does = "its table of plugins"},
             {.function = 0x3CFF7788, .dll = "cinemaengine", .does = "a part of its own"},
+            {.function = 0x19323098, .dll = "cinemaengine", .does = "its tables of plugins"},
+            {.function = 0x748123BA, .dll = "ostimanchoralign", .does = "a field of its own object"},
+            {.function = 0xE5868AC1, .dll = "soundrecorddistributor", .does = "whether a plugin is active"},
             {.function = 0xAFBFBA94, .dll = "morwha", .does = "a record's plugin"},
             {.function = 0xB307E0B7, .dll = "morwha", .does = "which plugin loads later"},
             {.function = 0x3CAA73DA, .dll = "morwha", .does = "which plugin loads later"},
@@ -3806,8 +3978,8 @@ namespace Dlls {
             {.function = 0x6C075983, .dll = "npcsusepotions", .does = "its IDs of plugins"},
             {.function = 0x6E2E7D2E, .dll = "po3_equipmenttoggle", .does = "its file for a save"},
             {.function = 0xB166EABE, .dll = "po3_equipmenttoggle", .does = "its file for a save, built for 1.5.97"},
-            {.function = 0x1B554C3A, .dll = "po3_equipmenttoggle", .does = "its file for a save"},
-            {.function = 0xD565D60A, .dll = "po3_equipmenttoggle", .does = "its file for a save, built for 1.5.97"},
+            {.function = 0x75B92BE6, .dll = "po3_equipmenttoggle", .does = "its file for a save, built for 1.5.97"},
+            {.function = 0x92A99336, .dll = "po3_equipmenttoggle", .does = "its file for a save"},
             {.function = 0xA7D266FB, .dll = "dcmf", .does = "its lists of plugins"},
             {.function = 0x801372A4, .dll = "dcmf", .does = "its lists of plugins"},
             {.function = 0x478473DE, .dll = "dcmf", .does = "a sort order"},
@@ -3829,7 +4001,7 @@ namespace Dlls {
             {.function = 0x8822451C, .dll = "papyrusutil", .does = "the plugins' indexes in a co-save and its log, 3.9"},
             {.function = 0x92CF6B70, .dll = "smartharvestse", .does = "its plugins, by names of their own; FormIDs of a save by its map"},
             {.function = 0x3C328A0D, .dll = "smartharvestse", .does = "its plugins, by names of their own; FormIDs of a save by its map"},
-            {.function = 0x7F0DDCF1, .dll = "smartharvestse", .does = "its plugins, by names of their own; FormIDs of a save by its map"},
+            {.function = 0x29F7332B, .dll = "smartharvestse", .does = "its plugins, by names of their own; FormIDs of a save by its map"},
             {.function = 0xFAB0B5E0, .dll = "smarttalk", .does = "finds the plugins of its quest filter again, by the names that they got"},
             {.function = 0x6EA2EBBE, .dll = "roadsbetween", .does = "its tables of plugins"},
             {.function = 0xFE9BB798, .dll = "roadsbetween", .does = "its tables of plugins"},
@@ -3853,6 +4025,9 @@ namespace Dlls {
             {.function = 0x12D47042, .dll = "ostimnet", .does = "a list of plugins as text"},
             {.function = 0xD4B0E908, .dll = "maras", .does = "a setting of its own"},
             {.function = 0x41983C5C, .dll = "craftinginventoryextender", .does = "a line for its log, in Skyrim VR"},
+            {.function = 0xBC8AA5D3, .dll = "craftinginventoryextender", .does = "a FormID of its own plugin, in Skyrim VR"},
+            {.function = 0x2BEA7EB2, .dll = "craftinginventoryextender", .does = "a FormID of its own plugin, in Skyrim VR"},
+            {.function = 0x225FD53C, .dll = "craftinginventoryextender", .does = "a FormID of its own plugin, in Skyrim VR"},
             {.function = 0xAD1E49C6, .dll = "craftinginventoryextender", .does = "a line for its log, in Skyrim VR"},
             {.function = 0xC028EC16, .dll = "craftinginventoryextender", .does = "a line for its log, in Skyrim VR"},
             {.function = 0x3B8C19CD, .dll = "skee64", .does = "the index beside a plugin's name in a preset; the name counts"},
@@ -3865,6 +4040,11 @@ namespace Dlls {
             {.function = 0xE6CD781B, .dll = "skee64", .does = "a plugin's index for its menu, 0.4.16"},
             {.function = 0x6A8B1276, .dll = "skee64", .does = "writes the index beside a plugin's name in a preset, 0.5.0"},
             {.function = 0x3E169220, .dll = "skee64", .does = "a plugin's index for its menu, 0.5.0"},
+            {.function = 0xF70222A2, .dll = "skee64", .does = "a plugin's index for its menu, VR 2"},
+            {.function = 0x5B851FDB, .dll = "skee64", .does = "writes the index beside a plugin's name in a preset, VR 2"},
+            {.function = 0xA3DE3193, .dll = "skee64", .does = "writes the index beside a plugin's name in its older preset files, for 1.7.104"},
+            {.function = 0x77F7F173, .dll = "skee64", .does = "writes the index beside a plugin's name in a preset, for 1.7.104"},
+            {.function = 0xEA0504AE, .dll = "skee64", .does = "a plugin's index for its menu, for 1.7.104"},
             {.function = 0x733BC195, .dll = "helpextender", .does = "names of places for the console"},
             {.function = 0x7716D67B, .dll = "weaponcollision", .does = "the index of two plugins for Skyrim VR"},
             {.function = 0x0415F6E5, .dll = "weaponcollision", .does = "the index of two plugins for Skyrim VR"},
@@ -3874,29 +4054,24 @@ namespace Dlls {
             {.function = 0xCD7CD84E, .dll = "stationsngdetector", .does = "whether its cache is of these plugins"},
             {.function = 0x4936F1B3, .dll = "adminpanel", .does = "a colour"},
             {.function = 0x3EBE6108, .dll = "npcbmenu", .does = "a text for its reports"},
-            {.function = 0xCC9E3853, .dll = "sage", .does = "a list of plugins as text"},
+            {.function = 0xA50E78A3, .dll = "sage", .does = "a list of plugins as text"},
             {.function = 0xFEA115BF, .dll = "npa", .does = "the index beside a plugin's name in a preset; the name counts"},
             {.function = 0xAF990E25, .dll = "togethersync", .does = "FormIDs of its own plugin that it names by number"},
             {.function = 0x5B4B2ED8, .dll = "bfaremotebridge", .does = "FormIDs of plugins that it names, by number"},
             {.function = 0x0E8F4CBE, .dll = "activestartupsuite", .does = "whether its cache is right; what is not is looked up anew"},
             {.function = 0x247DF295, .dll = "activestartupsuite", .does = "whether its cache is right; what is not is looked up anew"},
-            {.function = 0x600494DC, .dll = "activestartupsuite", .does = "which rules of KID to ask for a record; KID's test decides"},
-            {.function = 0x071C4BA4, .dll = "perfui", .does = "a part of its own menus"},
-            {.function = 0x1BDC46D3, .dll = "perfui", .does = "a part of its own menus"},
-            {.function = 0x21978F2F, .dll = "perfui", .does = "a part of its own menus"},
-            {.function = 0x59854799, .dll = "perfui", .does = "a part of its own menus"},
-            {.function = 0x6D7A391E, .dll = "perfui", .does = "a part of its own menus"},
+            {.function = 0xCBFD036C, .dll = "activestartupsuite", .does = "which rules of KID to ask for a record; KID's test decides"},
             {.function = 0x93297B4F, .dll = "perfui", .does = "a part of its own menus"},
             {.function = 0xCD64F852, .dll = "perfui", .does = "a part of its own menus"},
-            {.function = 0xCF5901E1, .dll = "perfui", .does = "a part of its own menus"},
             {.function = 0xA7DC4C5E, .dll = "smoothcam", .does = "a record of IFPVDetector.esl, which is light; its index is not used"},
             {.function = 0xC20C1FA0, .dll = "smoothcam", .does = "a record of IFPVDetector.esl, which is light; its index is not used"},
             {.function = 0x523FF4CC, .dll = "smoothcam", .does = "a record of IFPVDetector.esl, which is light; its index is not used"},
             {.function = 0xB1E3B4CB, .dll = "agh_moddoctor", .does = "an index for its window"},
             {.function = 0x367D283B, .dll = "dpf", .does = "the indexes of its own plugins, which never share"},
+            {.function = 0xBFE841F8, .dll = "dpf", .does = "the indexes of its own plugins, which never share, 0.1.0"},
             {.function = 0xC64D1B39, .dll = "deviouscurses", .does = "whether a plugin is active"},
             {.function = 0x2C35A352, .dll = "deviousdevices", .does = "whether a plugin is active"},
-            {.function = 0x6459D013, .dll = "dyndolod", .does = "the index of its own plugins, which never share"},
+            {.function = 0x7E950916, .dll = "dyndolod", .does = "the index of its own plugins, which never share"},
             {.function = 0x11E77649, .dll = "dyndolod", .does = "whether a plugin is active"},
             {.function = 0x0CDDE45B, .dll = "dynamicanimationreplacer", .does = "for FormIDs of records that its settings name"},
             {.function = 0x6640DEB3, .dll = "mmsf", .does = "the index of its own plugin, which does not share"},
@@ -3912,23 +4087,31 @@ namespace Dlls {
             {.function = 0xC827826C, .dll = "pluginbrowser", .does = "the order of a list on the screen"},
             {.function = 0xCB5343DD, .dll = "pluginbrowser", .does = "the order of a list on the screen"},
             {.function = 0x316C1778, .dll = "immersivereading", .does = "sounds of the game's own, by the index of Skyrim.esm"},
-            {.function = 0x1FF97AE3, .dll = "windowsill", .does = "a field of its own object"},
+            {.function = 0x4C930BD8, .dll = "windowsill", .does = "a field of its own object"},
             {.function = 0x9C0AC9A7, .dll = "ostimnet", .does = "whether a plugin is there"},
-            {.function = 0xD05F60BA, .dll = "ostimnet", .does = "the index as text"},
-            {.function = 0xE3CB45D6, .dll = "simpleime", .does = "a field of its own object"},
+            {.function = 0xC21C119E, .dll = "ostimnet", .does = "the index as text"},
             {.function = 0xC18FE416, .dll = "isekaiheroskse", .does = "its plugin's records as text in its log"},
-            {.function = 0x641D7BED, .dll = "snapshot", .does = "the index as text"},
+            {.function = 0xE8BF4587, .dll = "snapshot", .does = "the index as text"},
             {.function = 0x21357254, .dll = "sunthroughwindows", .does = "the index as text"},
             {.function = 0x5CB21678, .dll = "fashionpolice", .does = "the index as text"},
-            {.function = 0xC076F533, .dll = "lsarng", .does = "the game's own plugins and its own, with numbers in its code"},
+            {.function = 0x9E55AC43, .dll = "lsarng", .does = "the game's own plugins and its own, with numbers in its code"},
             {.function = 0x1D1E9655, .dll = "loadingflow", .does = "a sum over the load order, for a cache that is remade when it differs"},
             {.function = 0x345AABEB, .dll = "modex", .does = "sorts plugins by load order"},
             {.function = 0x9633F670, .dll = "modex", .does = "sorts plugins by load order, the other way around"},
             {.function = 0x915DF911, .dll = "oslaroused", .does = "the index of plugins it names, which do not share"},
-            {.function = 0xCDB3F283, .dll = "skee64", .does = "writes the index beside a plugin's name in a preset"},
+            {.function = 0x8F0174AD, .dll = "skee64", .does = "writes the index beside a plugin's name in a preset"},
             {.function = 0x20D222EE, .dll = "po3_afterlife", .does = "the index of Dawnguard.esm, which never shares"},
+            {.function = 0x1566D8BE, .dll = "po3_afterlife", .does = "the index of Dawnguard.esm, which never shares"},
+            {.function = 0x4396EE7C, .dll = "beeingfemale", .does = "lists a plugin's quests, for its scripts"},
+            {.function = 0x715A70EF, .dll = "beeingfemale", .does = "counts a plugin's quests, for its scripts"},
             {.function = 0x56586EBD, .dll = "mergemapper", .does = "writes a plugin's index in its log"},
             {.function = 0xCC730614, .dll = "devbench", .does = "lists the plugins with their indexes"},
+            {.function = 0x0097D34D, .dll = "undaunted", .does = "a record of a plugin, for its scripts"},
+            {.function = 0x0097D34D, .dll = "mundusform", .does = "a record of a plugin, for its scripts"},
+            {.function = 0x6DBECDCB, .dll = "devbench", .does = "lists the plugins with their indexes, 1.43"},
+            {.function = 0x27BD7979, .dll = "devbench", .does = "lists the plugins with their indexes, 1.43"},
+            {.function = 0x8B461D73, .dll = "gourmetautopatch", .does = "which of its plugins loads later, 1.2.2"},
+            {.function = 0x51A7173A, .dll = "smoothcam", .does = "a record of IFPVDetector.esl, which is light; its index is not used"},
             {.function = 0x67F3D602, .dll = "dyndolod", .does = "warns in its log when a plugin's index changed after the LOD was made"},
             {.function = 0x03F057E5, .dll = "vrfly", .does = "FormIDs of plugins that it names, in Skyrim VR"},
             {.function = 0x17470899, .dll = "vrfly", .does = "FormIDs of plugins that it names, in Skyrim VR"},
@@ -3937,7 +4120,7 @@ namespace Dlls {
             {.function = 0x320EC189, .dll = "vrfly", .does = "FormIDs of plugins that it names, in Skyrim VR"},
             {.function = 0x2B801681, .dll = "skyrimnet", .does = "a queue of its own"},
             {.function = 0x5C8CD239, .dll = "skyrimnet", .does = "letters, no FormID"},
-            {.function = 0xCF443A96, .dll = "skyrimnet", .does = "letters, no FormID"},
+            {.function = 0xEC6C02BB, .dll = "skyrimnet", .does = "letters, no FormID"},
             {.function = 0x4F4F1A76, .dll = "fellowship", .does = "records of its own plugin, whose numbers it has"},
             {.function = 0x8286A17A, .dll = "sexlabdefeat", .does = "whether a plugin it knows by name is active"},
             {.function = 0x68277773, .dll = "chim", .does = "an object of its own"},

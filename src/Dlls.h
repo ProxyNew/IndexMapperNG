@@ -85,6 +85,7 @@ namespace Dlls {
 
         // kOriginal
         std::uint8_t mask = 0xFF;  // the register with the mask for the number. FFh: disp is the mask
+        bool inverse = false;      // the register has the bits that go
         // The number loses all but three digits because its plugin, file, was found in the light list. A full plugin that shares can be in
         // it too, and keeps six. `to` has the number, or gets the mask when mask is 0
         bool cuts = false;

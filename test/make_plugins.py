@@ -36,6 +36,8 @@ A game that takes 900 for the number it was made of never ends at the start
 With "kept": <count> plugins KeepNN.esp with the same record numbers, for what a playthrough keeps (src/Kept.cpp does it all, and looks after a load):
   810 MGEF   811 SPEL   812 BOOK   813 FACT   814 FLST   815 WTHR   816 ALCH   817 MISC   818 CONT
   819 the cell KeepNN_Cell with 820, the container, and four things: 821 to disable, 822 to delete, 823 to own, 824 to leave alone
+  825 NPC_, in the cell as 826   827 KEYM   828 LVLI, empty   829 QUST with one alias, empty
+Every fourth (3, 7, ...) has the master flag: what is in its cell is in memory only while the player is there
 With "dropped": the same after an update of Keep07 that has 814, 821, 822 and 823 no more
 """
 import struct
@@ -64,10 +66,10 @@ def glob(form, name, value):
 
 
 def cell(form, name, refs):
-    """refs: (FormID, base FormID, x)"""
+    """refs: (FormID, base FormID, x), and ACHR behind them for a person"""
     body = sub(b"EDID", text(name)) + sub(b"DATA", struct.pack("<H", 1)) + sub(b"XCLL", bytes(92)) + sub(b"LTMP", bytes(4))
-    placed = b"".join(rec(b"REFR", ref, sub(b"NAME", struct.pack("<I", base)) + sub(b"DATA", struct.pack("<6f", x, 0, 0, 0, 0, 0)))
-                      for ref, base, x in refs)
+    placed = b"".join(rec(kind[0] if kind else b"REFR", ref, sub(b"NAME", struct.pack("<I", base)) + sub(b"DATA", struct.pack("<6f", x, 0, 0, 0, 0, 0)))
+                      for ref, base, x, *kind in refs)
     children = group(struct.pack("<I", form), 6, group(struct.pack("<I", form), 9, placed))
     raw = form & 0xFFFFFF
     return group(struct.pack("<I", raw % 10), 2, group(struct.pack("<I", raw % 100 // 10), 3, rec(b"CELL", form, body) + children))
@@ -143,13 +145,13 @@ def light(number):
     return rec(b"TES4", 0, head, 0x200) + body
 
 
-def head(masters, count):
+def head(masters, count, flags=0):
     data = sub(b"HEDR", struct.pack("<fII", 1.7, count, 0x7D31)) + sub(b"CNAM", text("test"))
-    return rec(b"TES4", 0, data + b"".join(sub(b"MAST", text(master)) + sub(b"DATA", bytes(8)) for master in masters))
+    return rec(b"TES4", 0, data + b"".join(sub(b"MAST", text(master)) + sub(b"DATA", bytes(8)) for master in masters), flags)
 
 
-def misc(form, name, value):
-    return rec(b"MISC", form, sub(b"EDID", text(name)) + sub(b"OBND", bytes(12)) + sub(b"DATA", struct.pack("<If", value, 0)))
+def misc(form, name, value, kind=b"MISC"):
+    return rec(kind, form, sub(b"EDID", text(name)) + sub(b"OBND", bytes(12)) + sub(b"DATA", struct.pack("<If", value, 0)))
 
 
 def lands(out, count):
@@ -219,9 +221,15 @@ def kept(out, count, dropped):
             one(b"FACT", 0x813, "Faction", sub(b"DATA", bytes(4)) + b"".join(sub(b"RNAM", struct.pack("<I", rank)) for rank in range(6))) + \
             (b"" if dropped and keep == 7 else one(b"FLST", 0x814, "List", b"")) + one(b"WTHR", 0x815, "Weather", sub(b"DATA", bytes(19))) + \
             one(b"ALCH", 0x816, "Drink", bounds + full + sub(b"DATA", bytes(4)) + sub(b"ENIT", bytes(20)) + effect) + \
-            group(b"MISC", 0, misc(own(0x817), name + "_Misc", keep)) + one(b"CONT", 0x818, "Chest", bounds + sub(b"DATA", bytes(5)))
+            group(b"MISC", 0, misc(own(0x817), name + "_Misc", keep)) + one(b"CONT", 0x818, "Chest", bounds + sub(b"DATA", bytes(5))) + \
+            one(b"NPC_", 0x825, "Person", bounds + sub(b"ACBS", struct.pack("<I10H", 0, 0, 0, 1, 0, 0, 100, 0, 0, 0, 0)) + sub(b"RNAM", struct.pack("<I", 0x13746)) +
+                sub(b"CNAM", struct.pack("<I", 0x13176)) + sub(b"DNAM", bytes(52)) + sub(b"NAM6", struct.pack("<f", 1)) + sub(b"NAM7", struct.pack("<f", 50))) + \
+            group(b"KEYM", 0, misc(own(0x827), name + "_Key", keep, b"KEYM")) + one(b"LVLI", 0x828, "Loot", bounds + sub(b"LVLD", bytes(1)) + sub(b"LVLF", bytes(1))) + \
+            one(b"QUST", 0x829, "Quest", sub(b"DNAM", struct.pack("<HBBII", 0, 50, 0, 0, 0)) + sub(b"NEXT", b"") + sub(b"ANAM", struct.pack("<I", 1)) +
+                sub(b"ALST", bytes(4)) + sub(b"ALID", text("Thing")) + sub(b"FNAM", struct.pack("<I", 2)) + sub(b"VTCK", bytes(4)) + sub(b"ALED", b""))  # the alias may stay empty
         refs = [(own(0x820), own(0x818), 0)] + [(own(raw), own(0x817), raw - 0x800) for raw in ((0x824,) if dropped and keep == 7 else (0x821, 0x822, 0x823, 0x824))]
-        (out / f"{name}.esp").write_bytes(head(["Skyrim.esm"], 40) + body + group(b"CELL", 0, cell(own(0x819), name + "_Cell", refs)))
+        refs.append((own(0x826), own(0x825), 100, b"ACHR"))
+        (out / f"{name}.esp").write_bytes(head(["Skyrim.esm"], 40, keep % 4 == 3) + body + group(b"CELL", 0, cell(own(0x819), name + "_Cell", refs)))
         names.append(name + ".esp")
     (out / "Plugins.txt").write_text("".join(f"*{name}\n" for name in names), newline="\r\n")
 

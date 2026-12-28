@@ -12,7 +12,7 @@ if (!$Folder) {  # the cases: every use that cannot be answered is to be found
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
     $all = & "$out/dlls_test.exe" "$out/cases" cases
     $all
-    if (!($all -match 'original 7 .* list 1 shown 5 .* UNKNOWN 29 .*missed 0')) { throw 'Not all cases are found.' }
+    if (!($all -match 'original 9 .* list 1 shown 5 pair 2 .* UNKNOWN 29 .*missed 0')) { throw 'Not all cases are found.' }
     foreach ($vr in @(1, 'position 3 .* list 11 .* hand 1 UNKNOWN 2 '), @(2, 'list 0 .* UNKNOWN 1 ')) {  # Skyrim VR, and SkyrimVRESL's lists where they cannot be followed
         cl /nologo /std:c++latest /EHsc /O2 /MD /LD "/DCASES_VR=$($vr[0])" "/Fo$out/cases/" "/Fe$out/cases/vr$($vr[0]).dll" "$PSScriptRoot/dlls_cases.cpp" kernel32.lib | Out-Host
         if ($LASTEXITCODE) { exit $LASTEXITCODE }

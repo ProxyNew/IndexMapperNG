@@ -38,15 +38,16 @@ namespace Redirect {
         // files: the DLL's names, in small letters, for mods where Dlls.cpp finds no such function
         std::vector<std::uint32_t> functions{};
         std::vector<std::string_view> files{};
-        // With files: the game stops when the patch does not fit. Without this there is only a line in the log
+        // With files: the game stops when the patch does not fit and the DLL does not use the API. Without this there is only a line in the log
         bool mustFit = false;
+        bool minor = false;  // not even that: little is lost without the patch
         std::vector<Place> places;
     };
 
     // The patch with this check sum among its functions, or null
     const ModPatch* PatchFor(std::uint32_t function);
-    // The patch for a DLL of this name, in small letters, or null
-    const ModPatch* PatchFor(std::string_view file);
+    // The patches for a DLL of this name, in small letters: one for each of its versions that differ
+    std::vector<const ModPatch*> PatchesFor(std::string_view file);
 
     // Corrects what Dlls.cpp has found in a DLL, for mods where a use of an index has to be treated in another way
     void CorrectSites(std::span<const std::uint8_t> image, const std::string& name, std::vector<Dlls::Site>& sites);

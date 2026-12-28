@@ -135,8 +135,10 @@ namespace Named {
                     }
                 }
                 // A script that asks whether a record is a plugin's with "GetFormID() / 0x1000000 == GetModByName(...)". Nothing can answer
-                // that for a plugin that shares, so it is not to share
-                const bool compares = script && text.contains("getmodbyname") && text.contains("getformid");
+                // that for a plugin that shares, so it is not to share. The scripts of
+                // Time Flies get the index of a record from a function in another script, get_prefix
+                const bool compares =
+                    script && text.contains("getmodbyname") && (text.contains("getformid") || text.contains("get_prefix"));
                 std::vector<std::shared_ptr<const std::vector<std::uint32_t>>> shared;
                 for (auto& part : parts) shared.push_back(std::make_shared<const std::vector<std::uint32_t>>(std::move(part)));
                 const std::lock_guard guard(lock_);

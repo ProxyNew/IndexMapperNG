@@ -19,7 +19,7 @@ endif ()
 
 set(NAME "IndexMapperNG")
 set(AUTHOR "ProxyNew")
-set(VERSION 1.0.0)
+set(VERSION 1.0.1)
 
 project(
 	${NAME}
@@ -83,7 +83,7 @@ add_library(
 		src/Redirect.cpp
 		src/ModPatches.cpp
 		src/API.cpp
-		$<$<BOOL:${INDEXMAPPER_VERIFY}>:src/Verify.cpp;src/Graph.cpp;src/Kept.cpp>
+		$<$<BOOL:${INDEXMAPPER_VERIFY}>:src/Verify.cpp;src/Graph.cpp;src/Kept.cpp;src/Watch.cpp>
 		${CMAKE_CURRENT_BINARY_DIR}/version.rc
 )
 
