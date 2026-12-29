@@ -19,7 +19,7 @@ endif ()
 
 set(NAME "IndexMapperNG")
 set(AUTHOR "ProxyNew")
-set(VERSION 1.1.0)
+set(VERSION 1.2.0)
 
 project(
 	${NAME}
@@ -118,14 +118,11 @@ target_link_options(
 		/DEBUG:FULL
 )
 
-# The test DLL that the measuring build's checks use, and the same as a DLL that says it asks the map itself
+# The test DLL for the measuring build's checks, which asks the map itself
 if (INDEXMAPPER_VERIFY)
-	foreach(_probe IndexMapperNGProbe IndexMapperNGAware)
-		add_library(${_probe} SHARED test/probe.cpp)
-		target_compile_features(${_probe} PRIVATE cxx_std_23)
-		target_link_libraries(${_probe} PRIVATE ${CommonLibName}::${CommonLibName})
-		target_precompile_headers(${_probe} PRIVATE src/PCH.h)
-		target_compile_options(${_probe} PRIVATE /utf-8 /Zc:__cplusplus)
-	endforeach()
-	target_compile_definitions(IndexMapperNGAware PRIVATE AWARE)
+	add_library(IndexMapperNGAware SHARED test/probe.cpp)
+	target_compile_features(IndexMapperNGAware PRIVATE cxx_std_23)
+	target_link_libraries(IndexMapperNGAware PRIVATE ${CommonLibName}::${CommonLibName})
+	target_precompile_headers(IndexMapperNGAware PRIVATE src/PCH.h)
+	target_compile_options(IndexMapperNGAware PRIVATE /utf-8 /Zc:__cplusplus)
 endif()

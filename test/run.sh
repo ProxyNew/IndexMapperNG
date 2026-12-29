@@ -33,7 +33,7 @@ mkdir -p "$out" "$docs/Saves"
 rm -f "$plug/IndexMapperNG.dll" "$plug/IndexMapperNG.ini" "$plug/IndexMapperNGProbe.dll" "$plug/IndexMapperNGAware.dll"; [ "${KEEP:-0}" = 1 ] || rm -f "$map"
 [ "${FRESH:-0}" = 0 ] || rm -f "${docs:?}/Saves"/*.ess "${docs:?}/Saves"/*.skse
 [ -z "${MAP:-}" ] || cp "$HERE/$MAP" "$map"
-[ "$build" = none ] || { cp "$HERE/build/$build/IndexMapperNG.dll" "$plug/"; cp "$HERE/build/$build/"IndexMapperNG{Probe,Aware}.dll "$plug/" 2>/dev/null; printf '[Limit]\r\nMaxFullPlugins=%s\r\nMaxLightPlugins=%s\r\nAlways=%s\r\nKeep=%s\r\nTrustDlls=IndexMapperNGProbe.dll\r\n' "${max%,*}" "${max#*,}" "${ALWAYS:-1}" "${OWN:-}" > "$plug/IndexMapperNG.ini"; }
+[ "$build" = none ] || { cp "$HERE/build/$build/IndexMapperNG.dll" "$plug/"; cp "$HERE/build/$build/"IndexMapperNGAware.dll "$plug/" 2>/dev/null; printf '[Limit]\r\nMaxFullPlugins=%s\r\nMaxLightPlugins=%s\r\nAlways=%s\r\nKeep=%s\r\n' "${max%,*}" "${max#*,}" "${ALWAYS:-1}" "${OWN:-}" > "$plug/IndexMapperNG.ini"; }
 # Only the runtime's own plugins stay from the launch before
 [ -f "$rt/own-plugins.txt" ] || { echo "refused: list the runtime's own plugins in $rt/own-plugins.txt"; exit 2; }
 ls "$data" | grep -iE '\.es[lmp]$' | awk 'NR == FNR { own[tolower($0)]; next } !(tolower($0) in own)' "$rt/own-plugins.txt" - > "$out/removed.txt"

@@ -122,18 +122,6 @@ namespace Dlls {
         std::string text{};    // kUnknown: what is there, for the log
     };
 
-    // Functions of single mods, by their check sums, that Reviewed knows and that are changed by hand (see Redirect.cpp).
-    // PapyrusUtil and SexLabUtil: a table of which index each plugin had in a save. The DLL's lookup in it is replaced
-    inline constexpr std::uint32_t kStorage = 0x25587FDC, kSexLab = 0x81AF6C94;
-    // SSE Display Tweaks: a table of plugins by index, for which loading screens to show. Each plugin gets its own place in it
-    inline constexpr std::uint32_t kFilter = 0x58221811;
-    // SmartTalk: its quest filter names plugins by their index, in tables and FormIDs of its own. Each plugin gets a name of its own
-    inline constexpr std::uint32_t kQuests = 0x987C3B28;
-    // Smart Harvest: compares records with plugins by the first digits of their FormIDs. Each plugin gets digits of its own
-    inline constexpr std::uint32_t kHarvest = 0x73559F77;
-    // Soaking Wet: finds the records of its settings by a table of plugins and their indexes. The map is asked for the plugin instead
-    inline constexpr std::uint32_t kWet = 0x5B0F6FE1;
-
     // The game is Skyrim VR, which has its list of plugins in another form. Set this before the first DLL is looked at
     inline bool vr = false;
 

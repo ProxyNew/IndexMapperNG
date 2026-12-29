@@ -12,7 +12,7 @@
 //      changes only the calls in the function that loads the plugin list.
 //   2. The game loads the plugin list. ResolveMasters: it reads the header of every active plugin. None has an index yet.
 //   3. The first AddFile: Plan reads the map and all plugin files, chooses who shares which index (Planner), lets Redirect look at the
-//      other DLLs, writes the map, and only then changes the rest of the game's code (InstallRecordHooks) and the other DLLs.
+//      other DLLs, writes the map, and only then changes the rest of the game's code (InstallRecordHooks) and SKSE.
 //      When something stands in the way, the game stops with a message. If nothing has to share yet, it starts without sharing instead.
 //   4. Every AddFile: a plugin that shares gets its shared index. The others go to the game's own function. After the last full one the
 //      entries for the shared indexes are added.
@@ -67,7 +67,6 @@ namespace Engine {
             bool light;           // the file is a light plugin
             std::uint32_t index;  // the shared index, by its number in the map
             std::uint8_t place = 0;           // the game's index for it
-            std::uint32_t tag = 0;            // its place in tags
             std::vector<Shared::Run> runs{};  // the numbers that its records have, by the raw FormID
             std::string name{};               // the file's name. The game can delete file itself
         };
@@ -86,9 +85,6 @@ namespace Engine {
         Settings settings;
         Shared::Map map;
         std::unordered_map<const RE::TESFile*, Sharer> sharers;  // every plugin that shares
-        // The same plugins in a fixed order. Some DLLs keep a plugin's index as a name for it: they get kTag plus the plugin's place here
-        std::vector<RE::TESFile*> tagged;
-        constexpr std::uint32_t kTag = 0x200000;  // above every index and every FE000 | slot
         std::unordered_set<const RE::TESFile*> namedPlugins;  // plugins that settings, scripts or DLLs name, and those that never share
         std::map<std::uint32_t, Index> sharedIndexes;  // shared ones, by their number in the map
         std::array<const Index*, 0x100> sharedAt{};  // the same by the game's index; null: not a shared one
@@ -528,14 +524,12 @@ namespace Engine {
                 if (plugin.candidate) candidates.insert(plugin.name);
             }
             auto named = Named::Find(candidates);
-            const auto takers = Redirect::TakesIndexes();    // DLLs that make records on the index of a plugin that they name
             const auto aloneByDll = Redirect::OwnIndexes();  // plugins that DLLs ask an index of their own for
             for (Plugin& plugin : plugins) {
                 Named::Plugin& wants = plugin.wants;
                 if (plugin.candidate) {
                     wants = std::move(named.find(plugin.name)->second);
-                    wants.alone |= never(plugin) || aloneByDll.contains(plugin.name) ||
-                                   std::ranges::any_of(wants.dlls, [&](const std::string& dll) { return takers.contains(dll); });
+                    wants.alone |= never(plugin) || aloneByDll.contains(plugin.name);
                 }
                 if (!plugin.candidate || !wants.dlls.empty() || wants.rule || wants.set) namedPlugins.insert(plugin.file);
             }
@@ -646,11 +640,6 @@ namespace Engine {
                     const bool leaves = (lone && (unasked || (Crowded(plugin.name, *index) && !own))) || shut;
                     const auto stays = [&] {
                         if (!askedForm) return;
-                        for (const std::string& dll : Redirect::JoinsUnasked(settings.trust))
-                            Stop(std::format(
-                                "The active plugins do not fit into {} indexes: files ask for records of {} by number that have another "
-                                "one, and {} may not find those. Deactivate or merge some plugins, or deactivate that DLL's mod.",
-                                settings.maxFull, plugin.file->fileName, dll));
                         DETAIL("  {}: stays, although files ask for records by number that have another one: the map answers",
                             plugin.file->fileName);
                     };
@@ -792,7 +781,7 @@ namespace Engine {
                 }
                 if (!chosen) {
                     if (again) return false;
-                    if (!anyway && Redirect::JoinsUnasked(settings.trust).empty()) {
+                    if (!anyway) {
                         anyway = true;
                         return Join(false);
                     }
@@ -845,8 +834,14 @@ namespace Engine {
                     "To remove Index Mapper NG no more plugins can be active than the game allows by itself, {} full and {} light ones. "
                     "Now it is {} and {}. Deactivate some, or take {} away again.",
                     settings.maxFull, settings.maxLight, full, light, kRemove));
+            // Mods that keep FormIDs in the co-save read them with their own code. Versions before 1.2.0 changed that, this one does not
+            if (const auto dlls = Redirect::Unsupported(); !dlls.empty())
+                Stop(std::format(
+                    "To remove Index Mapper NG from this playthrough, use version 1.1.0: {} of your SKSE plugins, such as {}, could "
+                    "lose what they have in your saves with this one. Nothing has been changed.",
+                    dlls.size(), dlls.front()));
             CheckGame();
-            if (const std::string problem = Redirect::Prepare(settings.trust, false); !problem.empty()) Stop(problem);
+            if (const std::string problem = Redirect::Prepare(); !problem.empty()) Stop(problem);
             for (const Plugin& plugin : plugins)
                 formerSharers[plugin.name] = {.file = plugin.file, .light = plugin.light, .index = 0, .name = plugin.file->fileName};
             for (const Shared::Claim& claimed : map.All()) {
@@ -930,6 +925,24 @@ namespace Engine {
             for (auto& [file, plugin] : sharers) plugin.place = sharedIndexes.find(plugin.index)->second.place;
         }
 
+        // Stops the game when SKSE plugins are loaded that do not support plugins that share. It is the same for everybody: also when so few
+        // plugins are active that the game could go on without sharing. inSaves: plugins have shared in this playthrough before
+        void CheckDlls(bool inSaves) {
+            const std::vector<std::string> dlls = Redirect::Unsupported();
+            if (dlls.empty()) return;
+            constexpr std::size_t kShown = 30;  // more do not fit on a screen
+            std::string list;
+            for (const std::string& dll : dlls | std::views::take(kShown)) list += (list.empty() ? "" : ", ") + dll;
+            if (dlls.size() > kShown) list += std::format(" and {} more", dlls.size() - kShown);
+            mayGoOn = false;
+            Stop(std::format(
+                "Index Mapper NG does not support {} of your SKSE plugins yet, so the game cannot start with them:\n\n{}\n\n"
+                "IndexMapperNG.log has the whole list. Nothing is wrong with these mods: please do not ask their authors for support. {}",
+                dlls.size(), list,
+                inSaves ? "Your saves have plugins that share an index: go back to version 1.1.0 to play on, or to remove Index Mapper NG as its README says."
+                        : "Remove Index Mapper NG to play with them."));
+        }
+
         // Decides who shares and prepares everything for it. No code of the game or of another DLL is changed here
         // loaded: gets the map as it was read, for when nothing shares after all
         void Share(Shared::Map& loaded) {
@@ -959,7 +972,8 @@ namespace Engine {
             planner.Run();
             if (!planner.sharing) Stop("no plugin can share");
             CheckGame();  // before the map is written: with the plugins in it, they would have to share at every start
-            if (const std::string problem = Redirect::Prepare(settings.trust); !problem.empty()) Stop(problem);
+            CheckDlls(before != 0);
+            if (const std::string problem = Redirect::Prepare(); !problem.empty()) Stop(problem);
             if (map.All().size() != before && !map.Save(path)) Stop(std::format("{} cannot be written.", path.string()));
             FillPlan(plugins);
             GivePlaces(planner.full);
@@ -1096,7 +1110,7 @@ namespace Engine {
             static inline REL::Relocation<decltype(&Call)> original;
         };
 
-        // Fills shown and tags. lights: the light plugins that do not share. sharing: the plugins that do, in the same order at every start
+        // Fills shown. lights: the light plugins that do not share. sharing: the plugins that do, in the same order at every start
         void Show(RE::TESDataHandler* data, const std::vector<RE::TESFile*>& lights, const std::vector<RE::TESFile*>& sharing) {
             shown.full.clear();
             if (sharers.empty()) return;
@@ -1110,8 +1124,6 @@ namespace Engine {
                 if (vrLists || !StandsForIndex(file)) shown.full.push_back(file);
             }
             const std::size_t kept = shown.full.size();
-            for (std::uint32_t i = 0; i < sharing.size(); ++i) sharers.find(sharing[i])->second.tag = i;
-            tagged = sharing;
             for (RE::TESFile* file : sharing) (sharers.find(file)->second.light ? shown.light : shown.full).push_back(file);
             shown.lights = shown.light;
             shown.whole = shown.full;
@@ -1851,18 +1863,11 @@ namespace Engine {
         return formID >> 24 == kLightIndex && file && !file->IsLight() ? nullptr : file;
     }
 
-    std::uint32_t Tag(const RE::TESFile* file) {
-        const Sharer* sharer = Of(file);
-        return sharer ? kTag + sharer->tag : file->compileIndex;
-    }
-    RE::TESFile* Tagged(std::uint32_t tag) { return tag >= kTag && tag - kTag < tagged.size() ? tagged[tag - kTag] : nullptr; }
-
     RE::TESFile* Shown(std::uint8_t place) {
         return !shown.full.empty() && place < *reinterpret_cast<const std::uint32_t*>(shown.data.data() + 0xD80) ? shown.full[place]
                                                                                                                  : nullptr;
     }
     const void* ShownToScripts() { return shown.full.empty() ? nullptr : shown.scriptsData.data(); }
-    bool InSaves() { return !sharers.empty() || !formerIndexes.empty(); }
     bool IsSharer(const RE::TESFile* file) { return Of(file) != nullptr; }
     bool Full(const void* file) {
         const auto found = sharers.find(static_cast<const RE::TESFile*>(file));
@@ -1883,14 +1888,14 @@ namespace Engine {
         return ResolveFormID(saved, &now) ? now : 0;
     }
 
-    std::uint32_t Number(const RE::TESFile* file, std::uint32_t raw, bool cut) {
+    std::uint32_t Number(const RE::TESFile* file, std::uint32_t raw) {
         if (const Sharer* plugin = Of(file)) {
             // A DLL that goes through a plugin file asks for the record that the game has just read. The game has turned that FormID into
             // the one of now already
             if (const std::uint32_t now = file->currentform.formID; raw == (now & 0xFFFFFF) && Owns(file, now)) return raw;
             // A light plugin has no such number: a setting for an older version of it, when it was a full one. The game would cut the
             // number to three digits, but a FormID that the DLL makes itself finds nothing
-            if (plugin->light && raw > 0xFFF && !cut) return 0;
+            if (plugin->light && raw > 0xFFF) return 0;
             if (plugin->light) raw &= 0xFFF;
             ToRuntime(file, &raw);
             raw = raw == kMissing ? 0 : raw & 0xFFFFFF;

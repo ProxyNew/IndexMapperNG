@@ -369,116 +369,38 @@ namespace Verify {
             return reinterpret_cast<Function*>(GetProcAddress(module, name));
         }
 
-        // What another mod's DLL gets that works with indexes in all the usual ways. test/probe.cpp is such a DLL: its functions are called
-        // for every record of every plugin that shares
+        // What a DLL gets that asks the map itself. test/probe.cpp is such a DLL. For every record of every plugin that shares
         void Probe(const std::vector<const RE::TESFile*>& moved) {
-            const HMODULE probe = GetModuleHandleW(L"IndexMapperNGProbe.dll");
+            const HMODULE probe = GetModuleHandleW(L"IndexMapperNGAware.dll");
             if (!probe) return;
-            const auto inMod = Of<bool(const RE::TESFile*, std::uint32_t)>(probe, "Probe_InMod");
-            const auto first = Of<const RE::TESFile*(const RE::TESFile* const*, std::uint32_t, const RE::TESForm*)>(probe, "Probe_First");
-            const auto byIndex = Of<const RE::TESFile*(const RE::TESForm*)>(probe, "Probe_ByIndex");
-            const auto position = Of<const RE::TESFile*(std::uint32_t)>(probe, "Probe_Position");
-            const auto search = Of<const RE::TESFile*(const RE::TESForm*)>(probe, "Probe_Search");
-            const auto same = Of<bool(const RE::TESForm*, const RE::TESForm*)>(probe, "Probe_Same");
-            const auto formID = Of<std::uint32_t(const char*, std::uint32_t)>(probe, "Probe_FormID");
-            const auto join = Of<std::uint32_t(const RE::TESFile*, std::uint32_t)>(probe, "Probe_Join");
-            const auto met = Of<std::uint32_t(const RE::TESFile*, const std::uint32_t*)>(probe, "Probe_Met");
-            const auto tested = Of<std::uint32_t(const RE::TESFile*, const std::uint32_t*)>(probe, "Probe_Tested");
-            const auto fixed = Of<std::uint32_t(const RE::TESFile*)>(probe, "Probe_Fixed");
             const auto local = Of<std::uint32_t(const RE::TESForm*)>(probe, "Probe_Local");
-            const auto mask = Of<std::uint32_t(const RE::TESForm*)>(probe, "Probe_Mask");
-            const auto text = Of<std::uint32_t(char*, std::size_t, const RE::TESForm*)>(probe, "Probe_Text");
-            const auto kept = Of<std::uint32_t(char*, std::size_t, const RE::TESForm*)>(probe, "Probe_Kept");
-            const auto back = Of<std::uint32_t(const char*, std::uint32_t)>(probe, "Probe_Back");
-            const auto lightCut = Of<std::uint32_t(const char*, std::uint32_t)>(probe, "Probe_LightCut");
-            const auto isActive = Of<bool(const char*)>(probe, "Probe_Active");
-            const auto isActiveSlow = Of<bool(const char*)>(probe, "Probe_ActiveSlow");
-            const auto counted = Of<std::uint32_t()>(probe, "Probe_Count");
             const IndexMapperNG::API* map = Of<const IndexMapperNG::API*()>(probe, "Probe_API")();
-            // The same DLL a second time, with the export that says that it asks the map itself: its code has to be as it was, and the
-            // map's answers right
-            const HMODULE other = GetModuleHandleW(L"IndexMapperNGAware.dll");
-            const auto alone = other ? Of<std::uint32_t(const RE::TESForm*)>(other, "Probe_Local") : nullptr;
-            const auto* asked = other ? Of<const IndexMapperNG::API*()>(other, "Probe_API")() : nullptr;
-            Tally tests{"another DLL: index and number joined right before a test"},
-                calls{"another DLL: index and number joined right before a call"};
-            Tally left{"a DLL that asks the map itself: its code is as it was"},
-                answers{"a DLL that asks the map itself: the map's answers"};
-            Tally searches{"another DLL: a record's plugin, searched for in the full list"},
-                sames{"another DLL: whether two records are of one plugin"};
-            Tally owns{"another DLL: a record is its plugin's"}, others{"another DLL: and not that of others in the index"},
-                loops{"another DLL: the first that has it, in a loop"};
-            Tally indexes{"another DLL: the plugin by index"}, positions{"another DLL: the plugin by its place in the list"};
-            Tally ids{"another DLL: a record by plugin and number"}, joins{"another DLL: index and number joined"};
-            Tally asks{"the API: FormID, owner and number"}, lists{"the API: a place for every plugin"},
-                own{"the API: an index of its own for a plugin that a DLL asks one for"};
-            Tally numbers{"another DLL: the number in the plugin, from a record"}, texts{"another DLL: plugin and number as text"};
-            Tally cuts{"another DLL: a number is cut to three digits only for a light plugin"};
-            Tally keeps{"another DLL: an ID kept, then written as plugin and number"}, backs{"another DLL: and read back"};
-            Tally slows{"another DLL: a full plugin is active, the list given by a function"},
-                actives{"another DLL: a full plugin is active"}, fixes{"another DLL: a number in its code"};
-            std::map<std::uint32_t, std::pair<const RE::TESForm*, const RE::TESFile*>> last;  // of each index
-            if (!moved.empty()) SKSE::log::info("verify another DLL: {} plugins counted, {} active", counted(), map->Count());
+            Tally left{"a DLL that asks the map itself: its code is as it was"}, asks{"the API: FormID, owner and number"},
+                lists{"the API: a place for every plugin"}, own{"the API: an index of its own for a plugin that a DLL asks one for"};
             std::uint32_t count = 0;
-            for (std::size_t i = 0; i < moved.size(); ++i) {
-                if (std::string_view(moved[i]->fileName).ends_with(".esp") && map->Count() < 255)
-                    actives(isActive(moved[i]->fileName), moved[i]->fileName),
-                        slows(isActiveSlow(moved[i]->fileName), moved[i]->fileName);  // such DLLs count in one byte
-                const std::uint32_t right = Runtime(moved[i], 0xD62);  // 0 when the plugin has no such record
-                cuts(lightCut(moved[i]->fileName, 0x123456) == (Engine::Full(moved[i]) ? 0x123456u : 0x456u), moved[i]->fileName);
-                fixes(right ? fixed(moved[i]) == right : !RE::TESForm::LookupByID(fixed(moved[i])), moved[i]->fileName);
-                const RE::TESFile* file = moved[i];
+            for (const RE::TESFile* file : moved) {
                 lists(map->Place(file) < map->Count() && map->Plugin(map->Place(file)) == file, file->fileName);
-                if (Shared::Lower(file->fileName) == "limit007.esp")  // probe.cpp
+                if (Shared::Lower(file->fileName) == "limit007.esp") {  // probe.cpp
                     own(std::ranges::count_if(files, [&](const auto& other) { return other.second->compileIndex == file->compileIndex; }) ==
                             1,
                         file->fileName);
-                if (const std::uint32_t made = Runtime(file, kMadeNumber); Shared::Lower(file->fileName) == "limit007.esp")
+                    const std::uint32_t made = Runtime(file, kMadeNumber);
                     own((made & 0xFFFFFF) == kMadeNumber && map->Owner(made) == file && map->Number(made) == kMadeNumber,
                         "a record that a DLL makes in it");
+                }
                 EachOwn(file, [&](std::uint32_t raw, bool) {
                     const std::uint32_t now = Runtime(file, raw);
                     const auto* form = RE::TESForm::LookupByID(now);
                     if (!form || ++count > 200000) return;
                     const auto what = [&] { return std::format("{} {:06X}, {:08X}", file->fileName, raw, now); };
-                    owns(inMod(file, now), what());
-                    for (const std::size_t k : {i + 1, i + 7, i + moved.size() / 2})
-                        others(k % moved.size() == i || !inMod(moved[k % moved.size()], now), what());
-                    if (count % 16 == 0) loops(first(moved.data(), static_cast<std::uint32_t>(moved.size()), form) == file, what());
-                    indexes(byIndex(form) == file, what());
-                    calls(met(file, &raw) == now, what());
-                    tests(tested(file, &raw) == now, what());
-                    if (alone && now >> 24 < 0xFE && form->GetFile(0) == file) left(alone(form) == (now & 0xFFFFFF), what());
-                    if (asked)
-                        answers(
-                            asked->FormID(file->fileName, raw) == now && asked->Owner(now) == file && asked->Number(now) == raw, what());
-                    if (now >> 24 < 0xFE) {
-                        searches(search(form) == file, what());
-                        auto& [before, whose] = last[now >> 24];
-                        if (before) sames(same(before, form) == (whose == file), what());
-                        before = form, whose = file;
-                    }
-                    numbers((form->GetFile(0) != file || local(form) == raw) && mask(form) == raw,
-                        what());  // placed objects can have none, or another first
-                    std::array<char, 300> line{};
-                    text(line.data(), line.size(), form);
-                    texts(std::format("{}|{:06X}", file->fileName, raw) == line.data(), std::format("{}: {}", what(), line.data()));
-                    kept(line.data(), line.size(), form);
-                    keeps(std::format("{}|{:x}", file->fileName, raw) == line.data(), std::format("{}: {}", what(), line.data()));
-                    if ((now & 0xFFFFFF) == raw && count % 16 == 0) backs(back(file->fileName, raw) == now, what());
-                    positions(position(now) == file, what());
-                    if (count % 16 == 0) ids(formID(file->fileName, raw) == now, what());
-                    joins(join(file, raw) == now, std::format("{}, not {:08X}", what(), join(file, raw)));
+                    if (now >> 24 < 0xFE && form->GetFile(0) == file) left(local(form) == (now & 0xFFFFFF), what());
                     asks(map->FormID(file->fileName, raw) == now && map->Owner(now) == file && map->Number(now) == raw, what());
                 });
             }
         }
 
-        // How long a lookup takes: with the same code in a DLL that is changed and in one that is left alone, and in the map itself. For
-        // records of plugins that share, in a random order
+        // How long a lookup in the map takes. For records of plugins that share, in a random order
         void Speed(const std::vector<const RE::TESFile*>& moved) {
-            const HMODULE changed = GetModuleHandleW(L"IndexMapperNGProbe.dll"), alone = GetModuleHandleW(L"IndexMapperNGAware.dll");
-            if (!changed || !alone) return;
             struct One {
                 const RE::TESFile* file;
                 const RE::TESForm* form;
@@ -508,21 +430,7 @@ namespace Verify {
                 }
                 return best;
             };
-            const auto both = [&]<class T>(const char* what, const char* name, T*, const auto& call) {
-                auto *with = Of<T>(changed, name), *without = Of<T>(alone, name);
-                const double before = time([&](const One& one) { return call(without, one); }),
-                             after = time([&](const One& one) { return call(with, one); });
-                SKSE::log::info("speed, {}: {:.1f} ns as it was, {:.1f} ns changed", what, before, after);
-            };
             SKSE::log::info("speed: {} records of {} plugins that share", all.size(), moved.size());
-            both("is the record this plugin's", "Probe_InMod", static_cast<bool (*)(const RE::TESFile*, std::uint32_t)>(nullptr),
-                [](auto* f, const One& one) { return f(one.file, one.now) ? 1 : 0; });
-            both("the plugin of a record", "Probe_ByIndex", static_cast<const RE::TESFile* (*)(const RE::TESForm*)>(nullptr),
-                [](auto* f, const One& one) { return reinterpret_cast<std::uintptr_t>(f(one.form)); });
-            both("a FormID of plugin and number", "Probe_Join", static_cast<std::uint32_t (*)(const RE::TESFile*, std::uint32_t)>(nullptr),
-                [](auto* f, const One& one) { return f(one.file, one.raw); });
-            both("a record's number in its plugin", "Probe_Mask", static_cast<std::uint32_t (*)(const RE::TESForm*)>(nullptr),
-                [](auto* f, const One& one) { return f(one.form); });
             SKSE::log::info(
                 "speed, the map: whose record {:.1f} ns, FormID of a number {:.1f} ns, number of a FormID {:.1f} ns; the game's own "
                 "lookup of a record by FormID {:.1f} ns",

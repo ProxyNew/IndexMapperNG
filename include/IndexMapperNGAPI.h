@@ -12,8 +12,8 @@
 //     const IndexMapperNG::API* map = IndexMapperNG::Get();  // from kDataLoaded on; null without Index Mapper NG: do it as usual
 //     std::uint32_t formID = map->FormID("MyMod.esp", 0x801);
 //
-// Index Mapper NG changes the code of DLLs that work with plugin indexes, in memory. That stays right for a DLL that asks the map
-// for some things only. One that asks it for everything can say so, and its code is left alone:
+// The game does not start with Index Mapper NG and a DLL that works with plugin indexes itself, unless the DLL says that it asks the map
+// for everything:
 //
 //     extern "C" __declspec(dllexport) bool IndexMapperNG_Aware = true;
 //

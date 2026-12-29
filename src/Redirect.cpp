@@ -1,21 +1,21 @@
-// Changes the code of other SKSE plugins in memory, so that they ask the map about plugins that share an index.
+// Finds the SKSE plugins that cannot be used with plugins that share an index, and changes SKSE's own code so that it asks the map.
 //
 // Many SKSE plugins work with plugin indexes themselves, without calling the game: they compare the first byte of a FormID with
-// TESFile::compileIndex, or put an index and a record's number together. That is wrong for a plugin that shares its index.
+// TESFile::compileIndex, or put an index and a record's number together. That is wrong for a plugin that shares its index. Their code is
+// not changed: the game stops with a list of them, until their authors use the API (docs/API.md) and say so with IndexMapperNG_Aware.
 //
 // What happens, in the order of the start of the game:
-//   Reserve    takes addresses near every DLL, while they are still free. A jump reaches no further than 2 GB.
-//   LookAhead  lets Dlls.cpp look for such places in the code of every SKSE plugin, on other threads while the game goes on starting.
-//   Prepare    has the result of that. When a DLL uses an index in a way that nobody understands, it says so, and nothing is changed.
-//   Install    changes the places that were found.
-//   Release    gives back the addresses that were not needed.
+//   Reserve      takes addresses near SKSE's DLL, while they are still free. A jump reaches no further than 2 GB.
+//   LookAhead    lets Dlls.cpp look for such places in the code of every SKSE plugin, on other threads while the game goes on starting.
+//   Unsupported  has the result of that: the DLLs that cannot be used.
+//   Prepare      gets the memory for the changes in SKSE. No code is changed yet.
+//   Install      changes the places in SKSE.
+//   Release      gives back the addresses that were not needed.
 //
 // How a place is changed: its instructions are replaced by a jump to new code near the DLL. That code saves all registers and flags,
 // calls a handler, puts everything back and goes on where the handler says. A handler is a C++ function here: it sees the registers as
 // the instruction has them, and does what the instruction did, but with the map's answer when the index is a shared one. Which handler
-// a place gets depends on how the DLL uses the index there (Dlls::Use): see Install at the end of this file.
-//
-// Some DLLs need more than these handlers can do. The patches for single mods are in ModPatches.cpp.
+// a place gets depends on how the code uses the index there (Dlls::Use): see Install at the end of this file.
 #include "Redirect.h"
 
 #include "API.h"
@@ -47,11 +47,16 @@ namespace Redirect {
             std::string name;  // of the file
             std::vector<Dlls::Site> sites{};
             std::size_t size = 0;
-            const ModPatch* patch = nullptr;       // the patch for it in ModPatches.cpp, also when that does not fit
+            const std::vector<Place>* patch = nullptr;  // the patch for it in ModPatches.cpp, also when that does not fit
             std::vector<std::uint32_t> places{};  // where the patch's places are in it. Empty: it does not fit
             SKSE::Trampoline* beside = nullptr;  // room for new code that a jump from this module reaches
         };
-        std::vector<Module> modules;
+        std::vector<Module> modules;  // SKSE's own DLL. Nobody else's code is changed
+        // A DLL that cannot be used with plugins that share, and why, for the log
+        struct Unsupported {
+            std::string name, why;
+        };
+        std::vector<Unsupported> unsupported;
         std::deque<Hook> hooks;                // a deque: the new code has the addresses of these
         std::deque<SKSE::Trampoline> memory;  // what Module::beside points to
 
@@ -145,7 +150,7 @@ namespace Redirect {
                     if (const std::uint32_t formID = FormID(*at, *hook); formID >> 24 == index && !Engine::Owns(file, formID)) index ^= 1;
                 } else if (site.formID) {
                     auto* raw = reinterpret_cast<std::uint32_t*>(Address(*at, site.formID, 0));
-                    const std::uint32_t number = Engine::Number(file, *raw & 0xFFFFFF, hook->cuts);
+                    const std::uint32_t number = Engine::Number(file, *raw & 0xFFFFFF);
                     *raw = (*raw & 0xFF000000) | number;
                     for (const Dlls::Place& place : site.copies24) {
                         auto* copy = reinterpret_cast<std::uint32_t*>(Address(*at, place, 0));
@@ -203,7 +208,7 @@ namespace Redirect {
                 auto& number = *reinterpret_cast<std::uint32_t*>(Address(*at, site.formID, 0));
                 if (file && (site.alone ? Engine::Shares(file->compileIndex) : file->compileIndex == high >> 24) && !numberBefore) {
                     if (site.sumLength) numberBefore = number;
-                    number = (number & 0xFF000000) | Engine::Number(file, number & 0xFFFFFF, hook->cuts);
+                    number = (number & 0xFF000000) | Engine::Number(file, number & 0xFFFFFF);
                 }
             }
             at->next = hook->after;
@@ -217,7 +222,7 @@ namespace Redirect {
                                            ? rememberedPlugin.Get(hook->Key(), reinterpret_cast<const std::uint8_t*>(at->stack) + site.rise)
                                            : *reinterpret_cast<const RE::TESFile* const*>(Address(*at, site.file, 0));
                     file && file->compileIndex == formID >> 24)
-                    at->reg[site.to] = (formID & 0xFF000000) | Engine::Number(file, formID & 0xFFFFFF, hook->cuts);
+                    at->reg[site.to] = (formID & 0xFF000000) | Engine::Number(file, formID & 0xFFFFFF);
             at->next = hook->after;
         }
 
@@ -548,9 +553,9 @@ namespace Redirect {
         }
 
         // Where the places of a patch are in a DLL, in their order. Empty: not every one of them is there exactly once
-        std::vector<std::uint32_t> FindPlaces(const Module& module, const ModPatch& patch) {
+        std::vector<std::uint32_t> FindPlaces(const Module& module, const std::vector<Place>& patch) {
             std::vector<std::uint32_t> all;
-            for (const Place& place : patch.places) {
+            for (const Place& place : patch) {
                 const std::vector<int> wanted = Bytes(place.code);
                 const auto same = [](std::uint8_t byte, int one) { return one < 0 || byte == one; };
                 std::vector<std::uint32_t> found;
@@ -661,70 +666,61 @@ namespace Redirect {
             std::async(std::launch::async, [last = ahead] { return LookAtAll(last ? last->get() : std::vector<LookedAt>{}); }));
     }
 
-    // Finds the patch for a DLL that has one, and whether it fits
+    // Finds the patch for SKSE when it needs one, and whether it fits
     static void FindPatch(Module& module) {
-        // By a function that needs it. Another DLL can have the same function: then Reviewed does not know it there
         for (const Dlls::Site& site : module.sites)
-            if (const ModPatch* patch = PatchFor(site.function); patch && !module.patch && Dlls::Reviewed(site.function, module.name)) {
+            if (const auto* patch = PatchFor(site.function); patch && !module.patch) {
                 module.patch = patch;
                 module.places = FindPlaces(module, *patch);
             }
-        // By its name. These mostly keep FormIDs over time, which no use of an index shows. Another version than the known one goes on as
-        // it would after a change of the load order, and the log says so
-        if (const auto patches = PatchesFor(Shared::Lower(module.name)); !module.patch && !patches.empty()) {
-            for (const ModPatch* patch : patches) {
-                module.patch = patch;
-                module.places = FindPlaces(module, *patch);
-                if (!module.places.empty()) break;
-            }
-            if (module.places.empty() && module.patch->mustFit) {
-                module.sites.push_back({Dlls::Use::kUnknown});
-                module.sites.back().text = "reads plugins and numbers out of files in another way than the known version";
-            } else if (module.places.empty() && !module.patch->minor) {
-                SKSE::log::warn("{}: this version is not known. It may lose or mix up something when plugins share an index", module.name);
-            }
-        }
-        // Uses that Dlls.cpp has found, where a place of the patch is: its handler does that already
-        for (std::size_t i = 0; i < module.places.size(); ++i) {
-            const std::uint32_t at = module.places[i];
-            const std::uint32_t end = at + module.patch->places[i].length;
-            std::erase_if(module.sites, [&](const Dlls::Site& site) {
-                const bool replaced = site.use == Dlls::Use::kOriginal || site.use == Dlls::Use::kNumber || site.use == Dlls::Use::kShown;
-                return (replaced && site.at < end && at < site.at + site.length) || (site.use == Dlls::Use::kJoin && site.before == at);
-            });
-        }
     }
 
-    // Fills modules, once. Not empty: why that is not possible
+    // Why a DLL cannot be used with plugins that share. Empty: it can. It has to do nothing with an index that is wrong then, or to say
+    // with IndexMapperNG_Aware that it asks the map
+    static std::string WhyNot(const Module& module) {
+        const std::string name = Shared::Lower(module.name);
+        if (const auto* refuses = reinterpret_cast<const bool*>(
+                GetProcAddress(reinterpret_cast<HMODULE>(module.base), "IndexMapperNG_NotSupported"));
+            refuses && *refuses)
+            return "says that its author does not support Index Mapper NG";
+        // These two use indexes only for what they write into their own log
+        if (name == "crashlogger.dll" || name == "po3_headpartwhitelist.dll") return {};
+        if (KeepsFormIDs(name)) return "keeps FormIDs, or an index, in a way that is wrong when plugins change their index";
+        std::size_t uses = 0;
+        const Dlls::Site* first = nullptr;
+        for (const Dlls::Site& site : module.sites) {
+            const bool unknown = site.use == Dlls::Use::kUnknown && !Dlls::Reviewed(site.function, module.name);
+            if (!Changes(site) && !site.missed && !site.gives && !unknown) continue;
+            if (!uses++) first = &site;
+        }
+        return uses ? std::format("uses a plugin's index itself in {} places, the first at +{:X}", uses, first->at) : std::string{};
+    }
+
+    // Fills modules and unsupported, once. Not empty: why that is not possible
     static std::string FillModules() {
         if (!modules.empty()) return {};
         const auto begin = std::chrono::steady_clock::now();
         std::vector<LookedAt> all = LookAtAll(ahead && ahead->valid() ? ahead->get() : std::vector<LookedAt>{});
         for (LookedAt& one : all) {
-            if (!one.aware) {
-                modules.push_back({reinterpret_cast<std::uint8_t*>(one.module), one.name, std::move(one.sites), one.image.size()});
-            } else {  // for the authors of such DLLs, who may have overlooked something
-                SKSE::log::info("{} asks the map itself and is left as it is; places that use an index without it: {}", one.name,
+            if (one.aware) {  // for the authors of such DLLs, who may have overlooked something
+                SKSE::log::info("{} asks the map itself; places that use an index without it: {}", one.name,
                     std::ranges::count_if(
                         one.sites, [](const Dlls::Site& site) { return Dlls::Changes(site) || site.use == Dlls::Use::kUnknown; }));
+                continue;
+            }
+            Module module{reinterpret_cast<std::uint8_t*>(one.module), one.name, std::move(one.sites), one.image.size()};
+            CorrectSites({module.base, module.size}, module.name, module.sites);
+            if (IsSKSE(module.name)) {
+                FindPatch(module);
+                modules.push_back(std::move(module));
+            } else if (std::string why = WhyNot(module); !why.empty()) {
+                unsupported.push_back({module.name, std::move(why)});
             }
         }
-        if (modules.empty()) return "The list of loaded DLLs cannot be read.";
-        for (Module& module : modules) {
-            FindPatch(module);
-            CorrectSites({module.base, module.size}, module.name, module.sites);
-        }
-        DETAIL("{} DLLs looked at in {} ms", modules.size(),
+        if (modules.empty()) return "SKSE is not found among the loaded DLLs.";
+        DETAIL("{} DLLs looked at in {} ms", all.size(),
             std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - begin).count());
         return {};
-    }
-
-    std::set<std::string> TakesIndexes() {
-        FillModules();
-        std::set<std::string> names;
-        for (const Module& module : modules)
-            if (std::ranges::contains(module.sites, true, &Dlls::Site::gives)) names.insert(Shared::Lower(module.name));
-        return names;
     }
 
     std::set<std::string> OwnIndexes() {
@@ -736,20 +732,14 @@ namespace Redirect {
         return names;
     }
 
-    // DLLs that the game does not stop for. The two named here use indexes only for what they write into their own log
-    static bool Trusted(const std::string& name, const std::vector<std::string>& trust) {
-        return name == "crashlogger.dll" || name == "po3_headpartwhitelist.dll" || std::ranges::contains(trust, name);
-    }
-
-    std::set<std::string> JoinsUnasked(const std::vector<std::string>& trust) {
-        std::set<std::string> names;
-        for (const Module& module : modules)
-            if ((std::ranges::contains(module.sites, true, &Dlls::Site::missed) ||
-                    _stricmp(module.name.c_str(), "DynamicAnimationReplacer.dll") == 0 ||
-                    _stricmp(module.name.c_str(), "SmoothCam.dll") == 0) &&
-                !Trusted(Shared::Lower(module.name), trust) &&
-                _stricmp(module.name.c_str(), "HelpExtender.dll") != 0)  // it joins them only for the key of its list of rooms
-                names.insert(module.name);
+    std::vector<std::string> Unsupported() {
+        FillModules();
+        std::vector<std::string> names;
+        for (const auto& [name, why] : unsupported) {
+            SKSE::log::error("not supported: {} {}", name, why);
+            names.push_back(name);
+        }
+        std::ranges::sort(names, {}, [](const std::string& name) { return Shared::Lower(name); });
         return names;
     }
 
@@ -782,6 +772,7 @@ namespace Redirect {
 
     void Reserve() {
         for (const HMODULE module : LoadedPlugins()) {
+            if (!IsSKSE(FileName(module))) continue;
             MODULEINFO info{};
             if (GetModuleInformation(GetCurrentProcess(), module, &info, sizeof(info)))
                 if (void* at = Allocate(info, kReserved, MEM_RESERVE, PAGE_NOACCESS))
@@ -835,16 +826,7 @@ namespace Redirect {
         return {};
     }
 
-    // Whether a DLL uses the API: include/IndexMapperNGAPI.h puts this name into it
-    static bool AsksMap(const Module& module) {
-        bool asks = false;
-        EachSection({module.base, module.size}, IMAGE_SCN_MEM_READ, [&](const std::span<const std::uint8_t> part) {
-            asks |= std::string_view(reinterpret_cast<const char*>(part.data()), part.size()).contains("IndexMapperNG_GetAPI");
-        });
-        return asks;
-    }
-
-    std::string Prepare(const std::vector<std::string>& trust, bool share) {
+    std::string Prepare() {
         if (std::string problem = FillModules(); !problem.empty()) return problem;
 #ifdef INDEXMAPPER_VERIFY
         // The game's own code, which is encrypted in its file and can only be read here: every use that is more than making a FormID
@@ -854,63 +836,17 @@ namespace Redirect {
             if (site.use != Dlls::Use::kPlain)
                 SKSE::log::info("verify: the game+{:X}: use {} {}", site.at, std::to_underlying(site.use), site.text);
 #endif
-        // An author can say that a DLL is not to be used with plugins that share. Its code is not changed then, and it is not left to take
-        // one plugin for another either
-        for (Module& module : modules) {
-            const auto* refuses = reinterpret_cast<const bool*>(
-                GetProcAddress(reinterpret_cast<HMODULE>(module.base), "IndexMapperNG_NotSupported"));
-            if (!refuses || !*refuses) continue;
-            if (share)
-                return std::format(
-                    "The author of {} does not support Index Mapper NG, so its code is not changed. Use one of the two, not both.", module.name);
-            module.sites.clear();
-            module.places.clear();
-        }
-        std::string problem;  // the names of the DLLs that are not understood
-        std::string changed;  // and of those that are changed
-        std::size_t changes = 0;
-        for (const Module& module : modules) {
-            if (!module.places.empty() || std::ranges::any_of(module.sites, Changes)) changed += (changed.empty() ? "" : ", ") + module.name;
+        for (const Module& module : modules)
             for (const Dlls::Site& site : module.sites) {
-                changes += Changes(site);
-                if (site.missed)
-                    DETAIL("{}+{:X}: record numbers put together here stay as they are, right for all that settings, scripts or DLLs name",
-                        module.name, site.at);
                 if (site.use != Dlls::Use::kUnknown) continue;
                 // A person has read this function and found it right, or right with the patch for it, which has to fit then
-                const char* reviewed = Dlls::Reviewed(site.function, module.name);
-                if (reviewed && (!PatchFor(site.function) || !module.places.empty())) {
-                    DETAIL("  {}+{:X}: {}", module.name, site.at, reviewed);
-                    continue;
-                }
-                const std::string name = Shared::Lower(module.name);
-                const bool trusted = Trusted(name, trust);
-                if (trusted || !share) continue;
-                // It asks the map for what its author knows about. A new build of a DLL that has a patch here has other code, and must not
-                // stop the game because its author did what docs/API.md asks for. That goes for mustFit too: what the patch did is the
-                // author's then
-                if (AsksMap(module)) {
-                    SKSE::log::warn("{}+{:X}: {}. The game goes on, because this mod uses the API of Index Mapper NG", module.name, site.at,
-                        site.text);
-                    continue;
-                }
+                if (Dlls::Reviewed(site.function, module.name) && (!PatchFor(site.function) || !module.places.empty())) continue;
                 SKSE::log::error("{}+{:X} (function {:08X}) uses a plugin's index in an unknown way: {}", module.name, site.at,
                     site.function, site.text);
-                if (!problem.contains(module.name)) problem += (problem.empty() ? "" : ", ") + module.name;
+                return std::format("this version of SKSE is not known: {}. IndexMapperNG.log says more", module.name);
             }
-        }
-        DETAIL("{} places to change in the code of other DLLs", changes);
-        if (problem.empty()) {
-            static const std::string fits = MakeRoom();  // once: the game can load the list of plugins again, and Prepare is called again
-            if (share && fits.empty() && !changed.empty())
-                SKSE::log::info(
-                    "changed in memory by Index Mapper NG, not by their authors. Report a problem with them to Index Mapper NG first: {}", changed);
-            return fits;
-        }
-        return std::format(
-            "Plugins share an index in this playthrough, and {} may take them for each other: Index Mapper NG does not understand how it "
-            "uses a plugin's index. Remove that mod or update it. IndexMapperNG.log says where.",
-            problem);
+        static const std::string fits = MakeRoom();  // once: the game can load the list of plugins again, and Prepare is called again
+        return fits;
     }
 
     // ---- Changing the code ----
@@ -1019,7 +955,6 @@ namespace Redirect {
             const std::uint64_t earlier = entry;
             Hook& hook = hooks.emplace_back(change.site, module.base);
             hook.key = &change.site;
-            hook.cuts = _stricmp(module.name.c_str(), "skee64.dll") == 0;
             if (change.handler == NumberInFile && IsSKSE(module.name)) FindItemSearch(hook, at + change.length);
 
             Writer out(static_cast<std::uint8_t*>(module.beside->allocate(kSize)));
@@ -1115,10 +1050,8 @@ namespace Redirect {
             for (const Dlls::Site& site : module.sites)
                 if (Changes(site) && site.before) apply(ChangeBefore(site));
             for (std::size_t i = 0; i < module.places.size(); ++i) {
-                const Place& place = module.patch->places[i];
+                const Place& place = (*module.patch)[i];
                 Dlls::Site site{Dlls::Use::kUnknown, module.places[i], place.length};
-                site.to = static_cast<std::uint8_t>(place.number);
-                site.disp = place.to;
                 apply({site, place.handler, site.at, site.length, Rest::kRun, 0, place.skip});
             }
         }

@@ -29,9 +29,8 @@ Yes, if your plugin does one of these:
 
 No, if you only use forms you already have, `TESForm::LookupByID` with a FormID the game gave you, editor IDs, or `LookupModByName`.
 
-Index Mapper NG changes most of these places in your DLL by itself, in memory. That is a workaround: it depends on how your DLL was compiled, and
-your next build can look different to it. When it does not understand a place, it stops the game and names your DLL. It does not stop for a
-DLL that uses the API: such a place is only a line in the log then, from version 1.0.1 on. Look there, and use the API for these places too.
+From version 1.2.0 on, Index Mapper NG changes nothing in your DLL. When it sees such a place in the code, the game stops with a message that names your
+DLL, until you use the API for all of them and [say so](#tell-index-mapper-ng-that-you-use-it).
 
 ## Setup
 
@@ -132,12 +131,8 @@ its plugin, as in xEdit, show the plugin's name and `Number`.
 
 ## Tell Index Mapper NG that you use it
 
-Using the API for some things is fine. Index Mapper NG goes on changing the rest of your DLL, and both work together.
-
-Version 1.0.0 can still stop the game for a new build that uses the API for some things only, when it does not understand the rest. So start
-the game once with your new build before you release it.
-
-When you use it for *everything*, export this, and your code is left alone:
+When your plugin uses the API for *everything*, export this. Without it the game stops when the code of your DLL uses an index anywhere, also in the
+branch for players without Index Mapper NG:
 
 ```cpp
 extern "C" __declspec(dllexport) bool IndexMapperNG_Aware = true;
@@ -153,17 +148,8 @@ They are fine in the branch for players without Index Mapper NG, as in the recip
 
 ## If you do not want to support it
 
-Nobody has to. Export this, and Index Mapper NG never changes your code:
-
-```cpp
-extern "C" __declspec(dllexport) bool IndexMapperNG_NotSupported = true;
-```
-
-When plugins share an index already, or there are more than fit without that, the game then stops before it loads and tells the player to use
-one of the two. Otherwise it starts without sharing, as without Index Mapper NG, and the log says why. You can also ask for this in an
-[issue](https://github.com/ProxyNew/IndexMapperNG/issues), without a new version of your plugin.
-
-Problems that players have with your plugin while Index Mapper NG is installed belong there too, not to you: send them on.
+Nobody has to, and you need to do nothing: your code is never changed. When it uses indexes, the game does not start with both, and the message asks
+players not to turn to you. To be refused also when your code uses no index, export `IndexMapperNG_NotSupported` as a `bool` that is true. Problems that players have with Index Mapper NG belong [here](https://github.com/ProxyNew/IndexMapperNG/issues): send them on.
 
 ## If you make new records while the game runs
 

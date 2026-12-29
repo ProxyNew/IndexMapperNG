@@ -4,6 +4,7 @@
 cd "$(dirname "$0")/.." || exit 5
 only=" $* "; full=test-output/plugins; light=test-output/lights; runs=test-output/runs
 one() { [ "$only" = "  " ] || [[ "$only" == *" $1 "* ]] || return 0; local tag=$1; shift; env $1 bash test/run.sh "$2" "test/steps-$3.jsonl" "$tag" "${@:4}" > "$runs/$tag.txt" 2>&1; }
+# Launches with other mods' DLLs that do not support shared indexes (WITH=) stop at the start since 1.2.0, but for those with ALWAYS=0.
 # environment, build, steps, limits, list, plugin folders. varied: record numbers of their own, as real mods have
 varied=test-output/varied; real=test-output/real; mods="WITH=test-output/mods"
 one s-first "FRESH=1" verify first 254,4096 $varied/Plugins.txt $varied

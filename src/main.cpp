@@ -25,7 +25,6 @@ namespace {
                 if (!part.empty()) out.push_back(Shared::Lower(std::string(part.begin(), part.end())));
         };
         list("Keep", settings.keep);
-        list("TrustDlls", settings.trust);
         return settings;
     }
 }

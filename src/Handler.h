@@ -42,8 +42,6 @@ namespace Redirect {
         std::uint64_t after = 0;
         std::uint64_t ret = 0;     // PluginByIndex: the address of a ret instruction, to go on behind the call without making it
         std::uint64_t target = 0;  // PluginByIndex, PassLists: the function that the DLL calls there
-        // RaceMenu only: its files have a light plugin's slot in front of the number
-        bool cuts = false;
         // A place in the new code. The address in it is reached by a jump and not by a return, which is faster: see WriteHandlerCall
         std::uint64_t* direct = nullptr;
         // SKSE searches for an item by a check sum of its number and its name. nameRegister has the name there, sumRegister the sum.
