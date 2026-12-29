@@ -151,6 +151,20 @@ Then no code that runs with Index Mapper NG may use an index itself. That includ
 
 They are fine in the branch for players without Index Mapper NG, as in the recipes above.
 
+## If you do not want to support it
+
+Nobody has to. Export this, and Index Mapper NG never changes your code:
+
+```cpp
+extern "C" __declspec(dllexport) bool IndexMapperNG_NotSupported = true;
+```
+
+When plugins share an index already, or there are more than fit without that, the game then stops before it loads and tells the player to use
+one of the two. Otherwise it starts without sharing, as without Index Mapper NG, and the log says why. You can also ask for this in an
+[issue](https://github.com/ProxyNew/IndexMapperNG/issues), without a new version of your plugin.
+
+Problems that players have with your plugin while Index Mapper NG is installed belong there too, not to you: send them on.
+
 ## If you make new records while the game runs
 
 Records with a temporary FormID, `FF......`, need nothing. When you give new records FormIDs of your own full plugin, other plugins on the
@@ -181,7 +195,8 @@ extern "C" __declspec(dllexport) const char* IndexMapperNG_OwnIndex = "MyMod.esp
 
 ## Check your plugin
 
-1. Start the game with Index Mapper NG and your plugin. Full plugins share from the first start, you do not need 254 of them.
+1. Start the game with Index Mapper NG and your plugin. Small full plugins that no DLL names share from the first start,
+   you do not need 254 of them. One that your DLL names has an index of its own: take a record of another small plugin for step 3.
 2. If you export `IndexMapperNG_Aware`, look into `Documents\My Games\Skyrim Special Edition\SKSE\IndexMapperNG.log`. It says how many places in your
    DLL still use an index. Those in the branch without Index Mapper NG are fine.
 3. Try a record of a plugin that shares: find it by name and number, write it to your file, start again and read it back.

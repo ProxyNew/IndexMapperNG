@@ -19,7 +19,7 @@ endif ()
 
 set(NAME "IndexMapperNG")
 set(AUTHOR "ProxyNew")
-set(VERSION 1.0.1)
+set(VERSION 1.1.0)
 
 project(
 	${NAME}

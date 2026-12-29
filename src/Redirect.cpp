@@ -854,9 +854,23 @@ namespace Redirect {
             if (site.use != Dlls::Use::kPlain)
                 SKSE::log::info("verify: the game+{:X}: use {} {}", site.at, std::to_underlying(site.use), site.text);
 #endif
+        // An author can say that a DLL is not to be used with plugins that share. Its code is not changed then, and it is not left to take
+        // one plugin for another either
+        for (Module& module : modules) {
+            const auto* refuses = reinterpret_cast<const bool*>(
+                GetProcAddress(reinterpret_cast<HMODULE>(module.base), "IndexMapperNG_NotSupported"));
+            if (!refuses || !*refuses) continue;
+            if (share)
+                return std::format(
+                    "The author of {} does not support Index Mapper NG, so its code is not changed. Use one of the two, not both.", module.name);
+            module.sites.clear();
+            module.places.clear();
+        }
         std::string problem;  // the names of the DLLs that are not understood
+        std::string changed;  // and of those that are changed
         std::size_t changes = 0;
-        for (const Module& module : modules)
+        for (const Module& module : modules) {
+            if (!module.places.empty() || std::ranges::any_of(module.sites, Changes)) changed += (changed.empty() ? "" : ", ") + module.name;
             for (const Dlls::Site& site : module.sites) {
                 changes += Changes(site);
                 if (site.missed)
@@ -884,9 +898,13 @@ namespace Redirect {
                     site.function, site.text);
                 if (!problem.contains(module.name)) problem += (problem.empty() ? "" : ", ") + module.name;
             }
+        }
         DETAIL("{} places to change in the code of other DLLs", changes);
         if (problem.empty()) {
             static const std::string fits = MakeRoom();  // once: the game can load the list of plugins again, and Prepare is called again
+            if (share && fits.empty() && !changed.empty())
+                SKSE::log::info(
+                    "changed in memory by Index Mapper NG, not by their authors. Report a problem with them to Index Mapper NG first: {}", changed);
             return fits;
         }
         return std::format(

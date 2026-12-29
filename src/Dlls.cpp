@@ -2422,7 +2422,8 @@ namespace Dlls {
                 const auto &to = code.op[0], &from = code.op[1];
                 if (code.in.mnemonic != ZYDIS_MNEMONIC_ADD || !IsRegister(to) || to.size != 64 || RegisterNumber(to) == kRsp) return;
                 const bool list = IsConstant(from) ? from.imm.value.s == ListOffsets()[kFullList]
-                                                   : flow.ValueOf(code, to, state) == Value{Value::kConstant, ListOffsets()[kFullList]} &&
+                                                   : IsRegister(from) &&  // one in memory cannot be moved with the instruction
+                                                         flow.ValueOf(code, to, state) == Value{Value::kConstant, ListOffsets()[kFullList]} &&
                                                          flow.ValueOf(code, from, state).kind == Value::kOpaque;
                 if (!list) return;
                 Site site{Use::kShown, code.at};

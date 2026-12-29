@@ -9,7 +9,9 @@ The game gives a full plugin one of 254 indexes and a light plugin one of 4,096 
 of each of its FormIDs, the other six are the record's number in the plugin file. Most plugins use few of the 16 million
 numbers they could have.
 
-Full plugins *share* indexes, however few there are, so that nothing changes on the day a playthrough passes the limit.
+Small full plugins *share* indexes, however few there are, so that they do not change on the day a playthrough passes the limit.
+Plugins with more than 4,096 records of their own, with a record numbered 0, or that a DLL names keep an index of their own. They share only
+when there is no other way to stay within 254. A plugin that shares already in a playthrough goes on sharing.
 Light plugins keep their slots, and share full indexes only when there are more than 4,096.
 Records keep their numbers. Only where two plugins on one index have
 the same number does one of the two records get another. The *map* says which record is whose, and which number it has in
@@ -43,6 +45,10 @@ of every loaded SKSE plugin at the start and changes these places, in memory onl
 When a DLL uses an index in a way that Index Mapper NG does not understand, and does not use the [API](docs/API.md), the game stops before loading with a message that
 names the DLL. Nothing has been changed then. As long as a playthrough has
 no plugins that share and is below the limits, the game does not stop: it starts without sharing, and the log says why.
+
+The log lists the DLLs that were changed. Please report a problem with one of them [here](https://github.com/ProxyNew/IndexMapperNG/issues)
+first and not to its author, who has nothing to do with the change. An author who does not want it can
+[turn it off](docs/API.md#if-you-do-not-want-to-support-it).
 
 A crash log shows a changed place as an address outside of any DLL, and may list fewer callers below it.
 
@@ -107,7 +113,7 @@ map was restored, and what went wrong when something did.
 
 Mods that keep FormIDs in files of their own can lose track, as after any change of the load order.
 
-Do not go back from 1.0.1 to 1.0.0 in a playthrough: records that a DLL made while playing can be lost.
+Do not go back from 1.0.1 or later to 1.0.0 in a playthrough: records that a DLL made while playing can be lost.
 
 ## Known limits
 
@@ -158,7 +164,11 @@ Do not go back from 1.0.1 to 1.0.0 in a playthrough: records that a DLL made whi
   then writes a number that KID does not find.
 - On 1.5.97 and 1.6.640 the game takes a full plugin's own records numbered 1 to 7FF for its own records, as it does without
   Index Mapper NG. With Backported Extended ESL Support, and in later versions, they are the plugin's.
-- Index Mapper NG cannot simply be taken away during a playthrough: plugins share from the first start with it. See *Removing it*.
+- Index Mapper NG cannot simply be taken away during a playthrough: small plugins share from the first start with it. See *Removing it*.
+- A playthrough from 1.0.0 or 1.0.1 keeps all plugins that share there already, also big ones. Giving them back an index of their own could break
+  its saves. Only a new playthrough has the fewer sharing plugins of 1.1.0.
+- When a load order grows until nothing else fits, some of the plugins that kept their index begin to share. That is safe for saves, but a
+  record can get another number then, as when Index Mapper NG is added to a playthrough.
 - A preset that RaceMenu saves has a list of plugins by index, which names one of those that share an index. RaceMenu reads
   it only from presets of old versions; new ones have the plugin's name with every face part.
 - Some mods keep FormIDs in files that belong to no single save. When a plugin gets another index, also when Index Mapper NG is added to a
@@ -214,7 +224,7 @@ Each file begins with a comment that says what it is for and in which order thin
 
 ## State
 
-Version 1.0.1. Tested in copies of the game of their own, from 26 to 28 December 2026: 1.6.1170 with everything below, 1.5.97 and
+Version 1.1.0. Tested in copies of the game of their own, from 26 to 29 December 2026: 1.6.1170 with everything below, 1.5.97 and
 1.6.640 with the rows that name them. On 1.6.1179 and 1.7.104 every place that is changed was found and read in the game's file, but the game
 was not started with it. The same goes for Skyrim VR. "Wrong" is a record,
 owner, FormID, link, name or file that differs from what the plugin's file says; the test build compares them in the running game.
@@ -223,6 +233,7 @@ owner, FormID, link, name or file that differs from what the plugin's file says;
 |---|---|
 | A real load order with its DLL mods, about 1,200 plugins made to share | 353,673 records' owners, 18,456 voice and 4,173 face file names: 0 wrong |
 | The same, 40 minutes of outdoor travel | no crash, 0 wrong |
+| 1.1.0: a real load order with its DLL mods and 111 full plugins, of which 81 share; with 320 test plugins more; and a playthrough from 1.0.1 | 0 wrong; in the first no record has another number |
 | 1,000 full and 6,000 light test plugins, saved and loaded again | 0 wrong |
 | Saves after a changed load order, updated mods, a removed mod, a lost, damaged or older map, and Index Mapper NG added later | 0 wrong |
 | 1.5.97 and 1.6.640: 320 full plugins on 13 shared indexes, saved, loaded after a restart | 0 wrong, but for the records below 800 that these versions take for their own, with and without Index Mapper NG |

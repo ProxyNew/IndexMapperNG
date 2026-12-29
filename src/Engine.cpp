@@ -713,10 +713,17 @@ namespace Engine {
                 for (const Plugin& plugin : plugins)
                     if (plugin.candidate && !map.Index(plugin.name)) others.push_back(&plugin);
                 // The first ones share first: those that nothing names, and of these the ones with the fewest records. There is the least
-                // in them that any code can look for
-                std::ranges::sort(others, {}, [](const Plugin* plugin) {
+                // in them that any code can look for. Those that a DLL names and the big ones keep an index of their own as long as
+                // there is room for that, and those with a record numbered 0, as some patchers make: it would need another number
+                const auto keeps = [](const Plugin* plugin) {
+                    const Records& own = plugin->records;
+                    return !plugin->wants.dlls.empty() || plugin->own > 0x1000 ||
+                           std::ranges::any_of(std::array{&own.named, &own.others, &own.placed},
+                               [](const auto* numbers) { return std::ranges::contains(*numbers, 0U); });
+                };
+                std::ranges::sort(others, {}, [&](const Plugin* plugin) {
                     const Named::Plugin& wants = plugin->wants;
-                    return std::tuple(!wants.dlls.empty() ? 3 : wants.rule ? 2 : wants.set ? 1 : 0, plugin->own, plugin->name);
+                    return std::tuple(keeps(plugin), !wants.dlls.empty() ? 3 : wants.rule ? 2 : wants.set ? 1 : 0, plugin->own, plugin->name);
                 });
                 std::vector<const Plugin*> fulls, lights;
                 for (const Plugin* plugin : others)
@@ -737,22 +744,33 @@ namespace Engine {
                 // plugins that need not share do so only with settings.always
                 const auto active = Used();
                 const auto shared = static_cast<std::uint32_t>(active.size());
-                if (full + shared <= settings.maxFull && lights.empty() && (!settings.always || fulls.empty())) return true;
+                const auto want = static_cast<std::uint32_t>(std::ranges::count_if(fulls, [&](const Plugin* plugin) { return !keeps(plugin); }));
+                if (full + shared <= settings.maxFull && lights.empty() && (!settings.always || !want)) return true;
+#ifdef INDEXMAPPER_VERIFY
+                for (const Plugin* plugin : fulls)
+                    SKSE::log::info("rule: {} {} records, {}{}{}{}", keeps(plugin) ? "own  " : "share", plugin->own, plugin->name,
+                        plugin->wants.dlls.empty() ? "" : ", a DLL names it", plugin->wants.rule ? ", a rule" : "", plugin->wants.set ? ", settings or a script" : "");
+#endif
                 std::optional<Shared::Map> chosen;
                 std::vector<const Plugin*> joined;
                 std::size_t fewest = 0;
                 // So many more shared indexes there can be when all full plugins that can share do
                 const auto most =
                     std::int64_t{settings.maxFull} - shared - std::max<std::int64_t>(0, std::int64_t{full} - std::ssize(fulls));
-                // 16 indexes stay free if possible, for plugins that are added later and need one of their own
-                const auto enough = std::max<std::int64_t>(most - 16, 0);
+                // 16 indexes stay free if possible, for plugins that are added later and need one of their own. Those that keep theirs do
+                // not give way so that fewer records of the others get another number, only when nothing fits
+                const auto own = std::int64_t{settings.maxFull} + want - full - shared;  // so many more until one of those has to share
+                const auto enough = std::max<std::int64_t>(std::min(most, own) - 16, 0);
                 const auto after = [&](std::int64_t more) {
-                    return more < enough ? std::min(more ? more * 2 : 1, enough) : more < most ? most : most + 1;
+                    if (more < enough) return std::min(more ? more * 2 : 1, enough);
+                    if (more < own) return own;
+                    // From here on ever more of those that keep theirs give way
+                    return more < most ? std::min(most, more + std::max<std::int64_t>(more - std::max<std::int64_t>(own, 0), 1)) : most + 1;
                 };
                 for (std::int64_t more = !shared; more <= most && (more <= enough || !chosen); more = after(more)) {
                     const auto total = static_cast<std::uint32_t>(full + shared + more);
-                    const auto leave =
-                        settings.always ? static_cast<std::uint32_t>(fulls.size()) : total - std::min(total, settings.maxFull);
+                    const auto leave = std::min(static_cast<std::uint32_t>(fulls.size()),
+                        std::max(settings.always ? want : 0U, total - std::min(total, settings.maxFull)));
                     std::set<std::uint32_t> all = active;
                     for (std::uint32_t next = 0; std::ssize(all) < shared + more; ++next)
                         if (!single.contains(next)) all.insert(next);
